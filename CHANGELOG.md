@@ -8,4 +8,5 @@
 - [#5](https://github.com/dblock/js-link-checker/pull/5): Check fragments with htmlparser2 and follow meta refreshes - [@dblock](https://github.com/dblock).
 - [#6](https://github.com/dblock/js-link-checker/pull/6): Check npm and npmtrends links with registry fallbacks and add `checkUrls` - [@dblock](https://github.com/dblock).
 - [#7](https://github.com/dblock/js-link-checker/pull/7): Release through npm Trusted Publishing with npm-package-release - [@dblock](https://github.com/dblock).
+- [#9](https://github.com/dblock/js-link-checker/pull/9): Add a logo - [@dblock](https://github.com/dblock).
 - Your contribution here.

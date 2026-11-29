@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="js-link-checker logo: two chain links on a yellow tile, the lower one broken, with JS in the corner" width="160">
+
 # js-link-checker
 
 [![Test](https://github.com/dblock/js-link-checker/actions/workflows/test.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/test.yml) [![Lint](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml) [![Package](https://github.com/dblock/js-link-checker/actions/workflows/package.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/package.yml) [![Coverage](https://coveralls.io/repos/github/dblock/js-link-checker/badge.svg?branch=master)](https://coveralls.io/github/dblock/js-link-checker?branch=master)
