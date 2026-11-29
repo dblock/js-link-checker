@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 const major = Number(process.versions.node.split(".")[0]);
 
 test("the release configuration publishes the validated archive and prepares the next version", {
-  skip: major === 25,
+  // Releases run on Linux, and this test takes most of the Windows CI time.
+  skip: major === 25 || process.platform === "win32",
 }, async (t) => {
   const { ReleaseTestProject } = await import("npm-package-release/testing");
   const { createReleaseWorkflow } = await import("../npr.config.js");
@@ -18,7 +19,7 @@ test("the release configuration publishes the validated archive and prepares the
   const root = fileURLToPath(new URL("../", import.meta.url));
   await project.copyFiles(root, [
     ".gitignore", "README.md", "LICENSE", "CONTRIBUTING.md", "DESIGN.md", "RELEASING.md", "tsconfig.json",
-    "tsconfig.build.json", "test/package.test.js",
+    "tsconfig.build.json", "test/package.check.js",
   ]);
   await project.copyFiles(root, "src/**/*.js");
   await project.write("CHANGELOG.md", [
