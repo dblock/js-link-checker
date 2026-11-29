@@ -3,7 +3,9 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { ResultCache } from "../src/cache.js";
 import { FileStore, LinkChecker, MemoryStore } from "../src/index.js";
+import { resolveOptions } from "../src/options.js";
 import { routes, serve } from "./support/server.js";
 
 /**
@@ -273,4 +275,17 @@ test("MemoryStore copies values", async () => {
   read.list.push(3);
   assert.deepEqual(await store.get("a"), { list: [1] });
   assert.equal(await store.get("b"), undefined);
+});
+
+test("cache keys depend on the headers of each host and on extra headers", () => {
+  const settings = resolveOptions({ hostHeaders: [["a.example.com", { Authorization: "token" }]] });
+  const cache = new ResultCache({ ttl: 60_000, store: new MemoryStore() }, settings);
+  const a = new URL("https://a.example.com/page");
+  const b = new URL("https://b.example.com/page");
+  const key = cache.key(a);
+  assert.equal(cache.key(new URL(a)), key);
+  assert.notEqual(cache.key(b), key);
+  assert.notEqual(cache.key(a, { Accept: "text/html" }), key);
+  assert.equal(cache.key(a), key);
+  assert.equal(cache.key(b), cache.key(new URL(b)));
 });

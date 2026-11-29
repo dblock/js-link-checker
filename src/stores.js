@@ -11,12 +11,13 @@ import { join, resolve } from "node:path";
  */
 
 /**
- * Keeps cache entries in memory, for tests and checkers that run more than once in one process.
+ * Keeps cache entries in memory, for tests and checkers that run more than once in one process. Like a `FileStore`, it
+ * keeps each value as JSON, so every read returns a new copy.
  *
  * @implements {CacheStore}
  */
 export class MemoryStore {
-  /** @type {Map<string, unknown>} */
+  /** @type {Map<string, string>} */
   #entries = new Map();
 
   /**
@@ -24,7 +25,8 @@ export class MemoryStore {
    * @returns {Promise<unknown>}
    */
   async get(key) {
-    return structuredClone(this.#entries.get(key));
+    const json = this.#entries.get(key);
+    return json === undefined ? undefined : JSON.parse(json);
   }
 
   /**
@@ -33,7 +35,7 @@ export class MemoryStore {
    * @returns {Promise<void>}
    */
   async set(key, value) {
-    this.#entries.set(key, structuredClone(value));
+    this.#entries.set(key, JSON.stringify(value));
   }
 }
 

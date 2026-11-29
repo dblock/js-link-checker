@@ -66,6 +66,14 @@ export class ResultCache {
   #settings;
 
   /**
+   * The headers sent to each host without extra headers, as sorted `name: value` lines, since every URL of a host
+   * shares them.
+   *
+   * @type {Map<string, string[]>}
+   */
+  #hostHeaders = new Map();
+
+  /**
    * @param {CacheOptions} options
    * @param {Readonly<Settings>} settings
    */
@@ -83,9 +91,16 @@ export class ResultCache {
    */
   key(url, extra = {}) {
     const settings = this.#settings;
-    const headers = Object.entries(mergeHeaders([requestHeaders(url, settings), extra]))
-      .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
-      .sort();
+    const empty = Object.keys(extra).length === 0;
+    let headers = empty ? this.#hostHeaders.get(url.hostname) : undefined;
+    if (!headers) {
+      headers = Object.entries(mergeHeaders([requestHeaders(url, settings), extra]))
+        .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
+        .sort();
+      if (empty) {
+        this.#hostHeaders.set(url.hostname, headers);
+      }
+    }
     const identity = [version, url.href, settings.methods, headers, settings.maxRedirects];
     return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
   }

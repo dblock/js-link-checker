@@ -37,7 +37,7 @@ Option durations are in milliseconds, following JavaScript conventions, where ru
 
 Caching is off by default. With `cache: { ttl, blockedTtl, store }`, successes are stored for `ttl`, and blocked results for `blockedTtl` when it is set; failures and errors are never stored. A cached blocked result is reused only while the current settings would still classify it as blocked. Cache keys hash the URL without its fragment, the methods, the request headers for its host, and `maxRedirects`, so changing them causes a new check. Entries are validated when read, and a malformed or stale entry, or a store that fails, is a miss. URLs with credentials, in the link or its redirects, are never stored.
 
-A store is any object with asynchronous `get` and `set`. `FileStore(directory)` writes one file per entry and renames a temporary file into place, so concurrent ESLint worker threads and processes never read a partial entry and need no lock; `MemoryStore` serves tests and single runs. ruby-link-checker's single locked JSON file was not ported because Node.js has no built-in file lock and every writer would wait on it.
+A store is any object with asynchronous `get` and `set`. `FileStore(directory)` writes one file per entry and renames a temporary file into place, so concurrent ESLint worker threads and processes never read a partial entry and need no lock; `MemoryStore` serves tests and single runs, and keeps each value as JSON like a `FileStore`, which is faster than cloning it on every read. Cache keys hash the URL with its request headers, which each cache computes once per host. ruby-link-checker's single locked JSON file was not ported because Node.js has no built-in file lock and every writer would wait on it.
 
 ## Dependencies
 
@@ -49,6 +49,8 @@ The source is JavaScript with JSDoc types. `tsc --checkJs` type-checks it in lin
 ## Benchmarks
 
 `bench/index.js` uses [tinybench](https://github.com/tinylibs/tinybench), a maintained benchmark library with no dependencies, rather than hand-rolled timers. It times HTML scanning alone, and `checkUrls` end to end against a local server that answers after 2 ms, for plain links, links to fragments on a few pages, and links answered from a warm `MemoryStore` cache, at 100, 1,000, and 5,000 links. Inputs come from a seeded generator, so every run checks the same links, and every scenario is run once and must succeed before it is timed. Every link goes to one local host, so the benchmarks raise `concurrency` to 50 and measure how the checker schedules many requests to one host.
+
+Profiling `checkUrls` on 5,000 plain links with `node --cpu-prof` shows that most of its time goes to opening connections: undici closes the connection after every `HEAD` request, because some servers send a body with a `HEAD` response, which would corrupt the next response on a reused connection. Reusing connections after `HEAD` with the `reset: false` request option of undici checks those links about 40% faster, but the checker keeps the default of undici, because a corrupted response would report a working link as broken.
 
 ## Logo
 
