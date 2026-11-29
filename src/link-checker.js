@@ -4,6 +4,7 @@ import { EnvHttpProxyAgent } from "undici";
 import { ResultCache } from "./cache.js";
 import { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
 import { requestHeaders } from "./headers.js";
+import { missingFragment, fragmentTarget } from "./fragments.js";
 import { HostLimiter } from "./hosts.js";
 import { resolveOptions } from "./options.js";
 import { errorType, send } from "./request.js";
@@ -37,9 +38,10 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  *
  * @typedef {object} Redirect
  * @property {string} url The URL that redirected.
- * @property {number} status The redirect status code.
+ * @property {number} status The redirect status code, or the status of the page whose meta refresh it was.
  * @property {string} to The resolved URL that it redirected to.
  * @property {boolean} permanent Whether the redirect was permanent (301 or 308).
+ * @property {boolean} metaRefresh Whether the redirect was a `<meta http-equiv="refresh">` of a page.
  */
 
 /**
@@ -61,6 +63,10 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * @property {string | undefined} challenge The name of the bot challenge that the final response carries, such as
  *   `Cloudflare`, or `undefined`.
  * @property {boolean} cached Whether the result came from the cache; a cached result has no `headers`.
+ * @property {string | undefined} missingFragment The fragment, without its `#`, that the final page lacks, or
+ *   `undefined`.
+ * @property {string | undefined} invalidMetaRefresh The target of the final page's meta refresh, as written, when it is
+ *   not a valid HTTP or HTTPS URL, or `undefined`.
  * @property {unknown} metadata The metadata submitted with the link.
  */
 
@@ -80,6 +86,17 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * @property {ResponseHeaders} [headers]
  * @property {Error} [error]
  * @property {Redirect[]} redirects
+ * @property {ReadonlySet<string> | null} [anchors] The fragment targets of a page that was read, or `null` when it
+ *   is not HTML.
+ * @property {string} [invalidMetaRefresh]
+ */
+
+/**
+ * The result of a check of a URL without a fragment, shared by its submissions, with the fragment targets of its page
+ * when it was read.
+ *
+ * @typedef {Omit<LinkCheckResult, "url" | "metadata" | "missingFragment"> & {
+ *   anchors: ReadonlySet<string> | null | undefined }} SharedResult
  */
 
 const redirectCodes = new Set([301, 302, 303, 307, 308]);
@@ -106,11 +123,11 @@ function hasCredentials(url) {
  * The result of a check of a URL without a fragment, for a submission with a fragment: the fragment carries over each
  * redirect that does not set its own, the way it does when the submitted URL is requested.
  *
- * @param {Omit<LinkCheckResult, "url" | "metadata">} shared
+ * @param {Omit<SharedResult, "anchors">} shared
  * @param {string} url
  * @param {string} fragment The submitted fragment, with its `#`, or an empty string.
  * @param {unknown} metadata
- * @returns {LinkCheckResult}
+ * @returns {Omit<LinkCheckResult, "missingFragment">}
  */
 function forSubmission(shared, url, fragment, metadata) {
   /**
@@ -223,7 +240,7 @@ export class LinkChecker extends EventEmitter {
   /** @type {unknown[]} */
   #listenerErrors = [];
 
-  /** @type {Map<string, Promise<Omit<LinkCheckResult, "url" | "metadata">>>} */
+  /** @type {Map<string, Promise<SharedResult>>} */
   #checks = new Map();
 
   /** @type {ResultCache | undefined} */
@@ -359,58 +376,110 @@ export class LinkChecker extends EventEmitter {
     try {
       parsed = new URL(url);
     } catch (error) {
-      return this.#result(url, metadata, { url, method: undefined, error: toError(error), redirects: [] });
+      return this.#invalid(url, metadata, toError(error));
     }
     if (!isHttp(parsed)) {
-      const error = new UnsupportedSchemeError(url);
-      return this.#result(url, metadata, { url, method: undefined, error, redirects: [] });
+      return this.#invalid(url, metadata, new UnsupportedSchemeError(url));
     }
     const target = new URL(parsed);
     target.hash = "";
+    const read = this.#needsPage(target, parsed.hash);
     if (!this.#settings.deduplicate || hasCredentials(target)) {
-      return forSubmission(await this.#checkCached(target, run), url, parsed.hash, metadata);
+      return this.#forSubmission(await this.#checkCached(target, read, run), url, parsed.hash, metadata);
     }
-    let check = this.#checks.get(target.href);
+    // A check that read the page serves every submission, and one that did not serves those that do not need it.
+    let check = this.#checks.get(`GET ${target.href}`) ?? (read ? undefined : this.#checks.get(target.href));
     if (!check) {
-      check = this.#checkCached(target, run);
-      this.#checks.set(target.href, check);
+      check = this.#checkCached(target, read, run);
+      this.#checks.set(read ? `GET ${target.href}` : target.href, check);
     }
-    return forSubmission(await check, url, parsed.hash, metadata);
+    return this.#forSubmission(await check, url, parsed.hash, metadata);
+  }
+
+  /**
+   * The error result of a link that cannot be requested.
+   *
+   * @param {string} url
+   * @param {unknown} metadata
+   * @param {Error} error
+   * @returns {LinkCheckResult}
+   */
+  #invalid(url, metadata, error) {
+    const { anchors, ...shared } = this.#result({ url, method: undefined, error, redirects: [] });
+    return { ...shared, url, missingFragment: undefined, metadata };
+  }
+
+  /**
+   * Whether checking a link needs its page: to follow every meta refresh or to look for its fragment.
+   *
+   * @param {URL} target The URL without its fragment.
+   * @param {string} fragment
+   * @returns {boolean}
+   */
+  #needsPage(target, fragment) {
+    const settings = this.#settings;
+    return settings.followMetaRefresh || (settings.checkFragments &&
+      fragmentTarget(target.href, fragment.slice(1), settings.fragmentsToSkip) !== undefined);
+  }
+
+  /**
+   * The result of a submission from a shared result, which fails when its page lacks the fragment.
+   *
+   * @param {SharedResult} shared
+   * @param {string} url
+   * @param {string} fragment
+   * @param {unknown} metadata
+   * @returns {LinkCheckResult}
+   */
+  #forSubmission(shared, url, fragment, metadata) {
+    const { anchors, ...rest } = shared;
+    const result = forSubmission(rest, url, fragment, metadata);
+    const missing = this.#settings.checkFragments && result.state === "success" && anchors ?
+      missingFragment(new URL(result.resultUrl), anchors, this.#settings.fragmentsToSkip) : undefined;
+    if (missing === undefined) {
+      return { ...result, missingFragment: undefined };
+    }
+    return { ...result, state: "failure", reason: `Missing fragment #${missing}`, missingFragment: missing };
   }
 
   /**
    * Checks a URL without a fragment, or reuses its cached result.
    *
    * @param {URL} target
+   * @param {boolean} read Whether the check must read the page.
    * @param {Run} run
-   * @returns {Promise<Omit<LinkCheckResult, "url" | "metadata">>}
+   * @returns {Promise<SharedResult>}
    */
-  async #checkCached(target, run) {
+  async #checkCached(target, read, run) {
     const cache = hasCredentials(target) ? undefined : this.#cache;
-    const cached = await cache?.get(target);
+    const cached = await cache?.get(target, read);
     if (cached) {
       return cached;
     }
-    const result = await this.#request(target, run);
+    const result = await this.#request(target, read, run);
     await cache?.set(target, result);
     return result;
   }
 
   /**
-   * Checks a URL with every method, retries, and rate limit pauses.
+   * Checks a URL with every method, retries, and rate limit pauses. Reading the page skips `HEAD`, unless `GET` is not
+   * one of the methods.
    *
    * @param {URL} parsed
+   * @param {boolean} read
    * @param {Run} run
-   * @returns {Promise<LinkCheckResult>}
+   * @returns {Promise<SharedResult>}
    */
-  async #request(parsed, run) {
+  async #request(parsed, read, run) {
     const settings = this.#settings;
+    const withoutHead = settings.methods.filter((method) => method !== "HEAD");
+    const methods = read && withoutHead.includes("GET") ? withoutHead : settings.methods;
     let retriesLeft = settings.retries;
     let rateLimitRetriesLeft = settings.rateLimitRetries;
     let retryCount = 0;
     /** @type {Attempt | undefined} */
     let attempt;
-    for (const method of settings.methods) {
+    for (const method of methods) {
       attempt = await this.#follow(parsed, method, run);
       while (!this.#succeeded(attempt)) {
         const retryAfter = parseRetryAfter(attempt.headers?.["retry-after"]);
@@ -434,7 +503,7 @@ export class LinkChecker extends EventEmitter {
         break;
       }
     }
-    return this.#result(parsed.href, undefined, /** @type {Attempt} */ (attempt));
+    return this.#result(/** @type {Attempt} */ (attempt));
   }
 
   /**
@@ -442,7 +511,8 @@ export class LinkChecker extends EventEmitter {
    * @returns {boolean}
    */
   #succeeded(attempt) {
-    return attempt.status !== undefined && attempt.status >= 200 && attempt.status <= 299;
+    return attempt.status !== undefined && attempt.status >= 200 && attempt.status <= 299 &&
+      attempt.invalidMetaRefresh === undefined;
   }
 
   /**
@@ -494,12 +564,13 @@ export class LinkChecker extends EventEmitter {
     const requested = [withoutFragment(start)];
     let url = start;
     for (;;) {
-      /** @type {{ status: number, headers: ResponseHeaders }} */
+      /** @type {Awaited<ReturnType<typeof send>>} */
       let response;
       const host = url.hostname;
       await run.hosts.acquire(host);
       try {
-        response = await send(url, method, requestHeaders(url, settings), settings.timeout, run.dispatcher);
+        response = await send(url, method, requestHeaders(url, settings), settings.timeout, run.dispatcher,
+          method === "GET");
       } catch (error) {
         return { url, method, error: toError(error), redirects };
       } finally {
@@ -508,23 +579,35 @@ export class LinkChecker extends EventEmitter {
       if (!settings.rateLimitStatusCodes.includes(response.status)) {
         run.hosts.reset(host);
       }
-      const location = response.headers.location;
-      if (!redirectCodes.has(response.status) || location === undefined) {
-        return { url, method, status: response.status, headers: response.headers, redirects };
-      }
+      const { status, headers, page } = response;
+      const location = headers.location;
       /** @type {URL} */
       let target;
-      try {
-        target = new URL(Array.isArray(location) ? location[0] : location, url);
-      } catch (error) {
-        return { url, method, error: toError(error), redirects };
+      let metaRefresh = false;
+      if (redirectCodes.has(status) && location !== undefined) {
+        try {
+          target = new URL(Array.isArray(location) ? location[0] : location, url);
+        } catch (error) {
+          return { url, method, error: toError(error), redirects };
+        }
+      } else if (page?.refresh !== undefined) {
+        const refresh = page.refresh;
+        const parsed = URL.canParse(refresh, url.href) ? new URL(refresh, url) : undefined;
+        if (!parsed || !isHttp(parsed)) {
+          return { url, method, status, headers, redirects, invalidMetaRefresh: refresh };
+        }
+        target = parsed;
+        metaRefresh = true;
+      } else {
+        const anchors = page === undefined ? undefined : page && new Set(page.anchors);
+        return { url, method, status, headers, redirects, anchors };
       }
       // A redirect without a fragment keeps the fragment of the URL that redirected (RFC 9110, section 10.2.2).
       if (!target.hash && url.hash) {
         target.hash = url.hash;
       }
-      const permanent = response.status === 301 || response.status === 308;
-      redirects.push({ url: url.href, status: response.status, to: target.href, permanent });
+      const permanent = status === 301 || status === 308;
+      redirects.push({ url: url.href, status, to: target.href, permanent, metaRefresh });
       /** @type {Error | undefined} */
       let error;
       if (!isHttp(target)) {
@@ -543,20 +626,18 @@ export class LinkChecker extends EventEmitter {
   }
 
   /**
-   * @param {string} url
-   * @param {unknown} metadata
    * @param {Attempt} attempt
-   * @returns {LinkCheckResult}
+   * @returns {SharedResult}
    */
-  #result(url, metadata, attempt) {
+  #result(attempt) {
     const common = {
-      url,
       resultUrl: String(attempt.url),
       method: attempt.method,
       redirects: attempt.redirects,
       permanentRedirect: attempt.redirects.some((redirect) => redirect.permanent),
       cached: false,
-      metadata,
+      invalidMetaRefresh: attempt.invalidMetaRefresh,
+      anchors: attempt.anchors,
     };
     if (attempt.error) {
       const type = errorType(attempt.error);
@@ -573,6 +654,10 @@ export class LinkChecker extends EventEmitter {
     }
     /** @type {ResultState} */
     let state = "failure";
+    if (attempt.invalidMetaRefresh !== undefined) {
+      return { ...common, state, reason: "Invalid meta refresh URL", status: attempt.status, headers: attempt.headers,
+        error: undefined, errorType: undefined, challenge: undefined };
+    }
     if (this.#succeeded(attempt)) {
       state = "success";
     } else if (this.#blocked(attempt)) {

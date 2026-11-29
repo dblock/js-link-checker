@@ -32,9 +32,10 @@ export async function serve(handler) {
 }
 
 /**
- * Handles requests by path with `[status, headers]` responses or handlers, and answers 404 for other paths.
+ * Handles requests by path with `[status, headers, body]` responses or handlers, and answers 404 for other paths. The
+ * body is sent to every method but `HEAD`.
  *
- * @param {Record<string, [number, Record<string, string>?] | Handler>} routes
+ * @param {Record<string, [number, Record<string, string>?, string?] | Handler>} routes
  * @returns {Handler}
  */
 export function routes(routes) {
@@ -43,7 +44,7 @@ export function routes(routes) {
     if (typeof route === "function") {
       route(request, response);
     } else if (route) {
-      response.writeHead(route[0], route[1] ?? {}).end();
+      response.writeHead(route[0], route[1] ?? {}).end(request.method === "HEAD" ? undefined : route[2]);
     } else {
       response.writeHead(404).end();
     }

@@ -12,6 +12,10 @@ export default [
     languageOptions: {
       globals: globals.node,
     },
+    rules: {
+      // Rest destructuring leaves out the properties named before it, which are then unused on purpose.
+      "no-unused-vars": ["error", { ignoreRestSiblings: true }],
+    },
   },
   {
     files: ["*.md"],

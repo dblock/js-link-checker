@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Agent } from "undici";
-import { LinkChecker, MemoryStore } from "../src/index.js";
+import { defaultFragmentsToSkip, LinkChecker, MemoryStore } from "../src/index.js";
 
 test("options default to the documented values", () => {
   const { options } = new LinkChecker();
@@ -30,6 +30,9 @@ test("options default to the documented values", () => {
     detectChallenges: true,
     deduplicate: true,
     cache: undefined,
+    checkFragments: true,
+    fragmentsToSkip: defaultFragmentsToSkip,
+    followMetaRefresh: false,
     dispatcher: undefined,
   });
   assert.ok(Object.isFrozen(options));
@@ -94,6 +97,12 @@ const invalid = [
   [{ cache: { ttl: 1, store: { get() {} } } }, /cache\.store/u],
   [{ cache: { ttl: 0, store: new MemoryStore() } }, /^Option cache\.ttl must be a positive number, got 0\.$/u],
   [{ cache: { ttl: 1, blockedTtl: Infinity, store: new MemoryStore() } }, /^Option cache\.blockedTtl must be a positive number/u],
+  [{ checkFragments: 1 }, /^Option checkFragments must be a boolean\.$/u],
+  [{ followMetaRefresh: "yes" }, /^Option followMetaRefresh must be a boolean\.$/u],
+  [{ fragmentsToSkip: null }, /^Option fragmentsToSkip must be an iterable of \[urlPattern, fragmentPattern\] pairs/u],
+  [{ fragmentsToSkip: [["a"]] }, /^Option fragmentsToSkip must be an iterable/u],
+  [{ fragmentsToSkip: [["a", 1]] }, /^Option fragmentsToSkip must be an iterable/u],
+  [{ fragmentsToSkip: 5 }, /^Option fragmentsToSkip must be an iterable/u],
   [{ dispatcher: {} }, /^Option dispatcher must be an undici Dispatcher\.$/u],
   [{ dispatcher: null }, /dispatcher/u],
 ];

@@ -1,3 +1,4 @@
+import { defaultFragmentsToSkip } from "./fragments.js";
 import { version } from "./version.js";
 
 /**
@@ -6,6 +7,7 @@ import { version } from "./version.js";
  * @typedef {import("./headers.js").HostHeaders} HostHeaders
  * @typedef {import("undici").Dispatcher} Dispatcher
  * @typedef {import("./cache.js").CacheOptions} CacheOptions
+ * @typedef {import("./fragments.js").FragmentToSkip} FragmentToSkip
  */
 
 /**
@@ -49,6 +51,13 @@ import { version } from "./version.js";
  *   checker; defaults to `true`. Links with credentials are never deduplicated.
  * @property {CacheOptions} [cache] Reuses successes, and optionally blocked results, across checkers and runs; off by
  *   default.
+ * @property {boolean} [checkFragments] Whether a link with a fragment fails when its final HTML page has no element
+ *   with that id and no `<a>` with that name; defaults to `true`. Such links are requested with `GET`.
+ * @property {Iterable<FragmentToSkip>} [fragmentsToSkip] `[urlPattern, fragmentPattern]` pairs of fragments that are
+ *   not checked, whose patterns are strings that match exactly or regular expressions; URLs are matched without their
+ *   fragment, and fragments decoded and as written. Defaults to `defaultFragmentsToSkip`, GitHub source line anchors.
+ * @property {boolean} [followMetaRefresh] Whether every link is requested with `GET`, so that every
+ *   `<meta http-equiv="refresh">` is followed; defaults to `false`, which follows the refreshes of pages read anyway.
  * @property {Dispatcher} [dispatcher] The undici dispatcher for requests. By default each run creates an
  *   `EnvHttpProxyAgent`, which uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables, and closes
  *   it when the run ends.
@@ -80,6 +89,9 @@ import { version } from "./version.js";
  * @property {boolean} detectChallenges
  * @property {boolean} deduplicate
  * @property {Readonly<CacheOptions> | undefined} cache
+ * @property {boolean} checkFragments
+ * @property {readonly FragmentToSkip[]} fragmentsToSkip
+ * @property {boolean} followMetaRefresh
  * @property {Dispatcher | undefined} dispatcher
  */
 
@@ -108,6 +120,9 @@ const defaults = {
   blockedStatusCodes: [401, 403, 429, 999],
   detectChallenges: true,
   deduplicate: true,
+  checkFragments: true,
+  fragmentsToSkip: defaultFragmentsToSkip,
+  followMetaRefresh: false,
 };
 
 const names = new Set([...Object.keys(defaults), "cache", "dispatcher"]);
@@ -211,6 +226,28 @@ function boolean(name, value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {readonly FragmentToSkip[]}
+ */
+function fragmentsToSkip(value) {
+  const message = "Option fragmentsToSkip must be an iterable of [urlPattern, fragmentPattern] pairs of strings or " +
+    "regular expressions.";
+  if (value === null || typeof value !== "object" || !(Symbol.iterator in value)) {
+    throw new TypeError(message);
+  }
+  /** @param {unknown} pattern */
+  const isPattern = (pattern) => typeof pattern === "string" || pattern instanceof RegExp;
+  const pairs = [.../** @type {Iterable<unknown>} */ (value)];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(isPattern)) {
+      throw new TypeError(message);
+    }
+  }
+  return Object.freeze(/** @type {FragmentToSkip[]} */ (pairs).map((pair) => /** @type {FragmentToSkip} */ (
+    Object.freeze([...pair]))));
+}
+
+/**
  * @param {string} name
  * @param {unknown} value
  * @returns {number}
@@ -301,6 +338,9 @@ export function resolveOptions(options = {}) {
     detectChallenges: boolean("detectChallenges", value.detectChallenges),
     deduplicate: boolean("deduplicate", value.deduplicate),
     cache: cache(given.cache),
+    checkFragments: boolean("checkFragments", value.checkFragments),
+    fragmentsToSkip: fragmentsToSkip(value.fragmentsToSkip),
+    followMetaRefresh: boolean("followMetaRefresh", value.followMetaRefresh),
     dispatcher: /** @type {Dispatcher | undefined} */ (dispatcher),
   });
 }
