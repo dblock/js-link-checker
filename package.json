@@ -1,0 +1,77 @@
+{
+  "name": "js-link-checker",
+  "version": "0.1.0",
+  "description": "An in-process checker for lists of URLs, with per-host limits, rate-limit backoff, blocked results, and fragment checks.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./types/index.d.ts",
+  "files": [
+    "src/",
+    "types/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "DESIGN.md",
+    "RELEASING.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:coverage": "c8 --reporter=text --reporter=lcov npm test",
+    "build:types": "tsc --project tsconfig.build.json",
+    "prepack": "npm run build:types",
+    "lint": "npm run lint:code && npm run lint:types && npm run lint:markdown",
+    "lint:code": "eslint .",
+    "lint:types": "tsc --project tsconfig.json",
+    "lint:markdown": "eslint --config eslint.config-markdown.js \"*.md\"",
+    "package:check": "node --test test/package.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dblock/js-link-checker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dblock/js-link-checker/issues"
+  },
+  "homepage": "https://github.com/dblock/js-link-checker#readme",
+  "license": "MIT",
+  "author": "dblock",
+  "keywords": [
+    "link-checker",
+    "links",
+    "urls",
+    "broken-links",
+    "dead-links",
+    "rate-limit"
+  ],
+  "c8": {
+    "include": [
+      "src/**/*.js"
+    ]
+  },
+  "devDependencies": {
+    "@cspell/dict-en_us": "^4.4.43",
+    "@cspell/dict-software-terms": "^5.4.11",
+    "@eslint/js": "^10.0.1",
+    "@eslint/markdown": "^9.0.0",
+    "@types/node": "^22.20.7",
+    "c8": "^12.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-markdown-links": "^0.10.0",
+    "eslint-plugin-markdown-links-unlinked": "^0.1.0",
+    "eslint-plugin-markdown-preferences": "^0.44.0",
+    "eslint-plugin-markdown-preferences-paragraph": "^0.3.0",
+    "eslint-plugin-prose-spellcheck": "^0.2.0",
+    "globals": "^17.14.0",
+    "typescript": "^7.0.2"
+  }
+}
