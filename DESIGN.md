@@ -1,0 +1,49 @@
+# Design
+
+js-link-checker checks a list of URLs in the calling Node.js process and classifies each one as a success, failure, error, or blocked result. It ports the behavior of [ruby-link-checker](https://github.com/dblock/ruby-link-checker) 0.6.2 and adds fragment checks, HTML meta refresh redirects, and registry fallbacks from the `no-dead-urls` rule of [eslint-plugin-markdown-links](https://github.com/ota-meshi/eslint-plugin-markdown-links), so that the rule's worker can delegate checking to it.
+
+This document describes the agreed design. Sections are implemented in stacked pull requests; [README](README.md) documents what is available.
+
+## API
+
+A `LinkChecker` queues URLs with `check(url, metadata)`, runs them with `run()`, and emits `result`, `success`, `failure`, `error`, and `blocked` events. Each result carries the caller's metadata, such as a source file and line, the way `check(url, options)` does in ruby-link-checker. `run()` resolves to the results grouped by state.
+
+```js
+import { LinkChecker } from "js-link-checker";
+
+const checker = new LinkChecker({ maxConcurrencyPerHost: 2, checkFragments: true });
+checker.on("failure", (result) => console.log(result.url, result.status));
+checker.check("https://example.com/docs#install", { location: "README.md:12" });
+const { success, failure, error, blocked } = await checker.run();
+```
+
+`checkUrls(urls, options)` is a convenience for callers that need one result per URL in input order, such as the ESLint rule's worker.
+
+## Behavior
+
+- Requests try `HEAD` and fall back to `GET` (`methods`), with a `timeout`, a default User-Agent that identifies the library, `headers`, and `hostHeaders` that are applied again on every redirect hop. Proxies come from the standard environment variables.
+- Redirects are followed manually up to `maxRedirects`, with loop detection, and each hop is recorded with whether it was permanent.
+- Retries cover 408, 425, 429, 500, 502, 503, and 504 and connection errors, with exponential backoff, jitter, and a cap, honoring `Retry-After`.
+- `maxConcurrencyPerHost` and `minHostInterval` limit requests per host. A 429 pauses every request to that host, not only the one that was rate-limited.
+- Blocked results are reported separately from failures: 401, 403, 429, and 999 by default, and Cloudflare challenges (`cf-mitigated: challenge`). A blocked link could not be verified; it is not known to be broken.
+- Deduplication checks each URL once per checker, and each submission still gets its own result and metadata.
+- `checkFragments` verifies that a `#fragment` names an element `id` or an `<a name>` on the final page after redirects, always accepting an empty fragment, `#top`, and text fragments; `fragmentsToSkip` lists exceptions, such as anchors that single-page apps add with JavaScript.
+- `<meta http-equiv="refresh">` counts as a redirect, following the WHATWG shared declarative refresh steps.
+- npm and npmtrends links fall back to the npm registry, which is not behind bot protection; fallbacks are an option that can be replaced or disabled.
+
+## Caching
+
+Caching is off by default. With `cache: { ttl, blockedTtl, store }`, successes are stored for `ttl`, and blocked results for `blockedTtl` when it is set; failures and errors are never stored. A cached blocked result is reused only while the current settings would still classify it as blocked. Cache keys include the settings that change a result, so changing them causes a new check.
+
+A store is any object with asynchronous `get` and `set`. `FileStore(directory)` writes one file per entry and renames a temporary file into place, so concurrent ESLint worker threads and processes never read a partial entry and need no lock; `MemoryStore` serves tests and single runs. ruby-link-checker's single locked JSON file was not ported because Node.js has no built-in file lock and every writer would wait on it.
+
+## Dependencies
+
+- [undici](https://github.com/nodejs/undici) for HTTP, with manual redirects and `EnvHttpProxyAgent` for proxies. eslint-plugin-markdown-links already depends on it, and one transport replaces ruby-link-checker's three.
+- [htmlparser2](https://github.com/fb55/htmlparser2) for fragments and meta refresh. Its streaming parser reports opening tags without building a document, so reading can stop once the fragment is found, and it tolerates malformed HTML.
+
+The source is JavaScript with JSDoc types. `tsc --checkJs` type-checks it in lint, and `tsc --emitDeclarationOnly` generates the published `types/` declarations when packing, so published code is the code that runs and tests.
+
+## Out of Scope
+
+Crawling or extracting links from HTML or Markdown, a command-line interface, browsers, out-of-process checkers, a synchronous API, ESLint-specific behavior, and schemes other than `http` and `https`.

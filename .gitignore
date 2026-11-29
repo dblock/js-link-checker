@@ -1,0 +1,9 @@
+node_modules/
+coverage/
+types/
+.release/
+*.tgz
+.env
+.env.*
+!.env.example
+.npmrc
