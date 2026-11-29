@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import diagnostics from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import test from "node:test";
 import { Agent } from "undici";
@@ -53,6 +54,7 @@ test("a link that answers HEAD with 200 succeeds", async (t) => {
     permanentRedirect: false,
     error: undefined,
     errorType: undefined,
+    challenge: undefined,
     metadata: "metadata",
   });
   assert.equal(typeof result.headers?.date, "string");
@@ -325,7 +327,7 @@ test("respectRetryAfter waits for Retry-After, capped by maxRetryDelay", async (
   let count = 0;
   const server = await serve((request, response) => {
     count += 1;
-    response.writeHead(count === 1 ? 429 : 200, { "retry-after": "60" }).end();
+    response.writeHead(count === 1 ? 503 : 200, { "retry-after": "60" }).end();
   });
   t.after(server.close);
   const started = performance.now();
@@ -488,4 +490,145 @@ test("a dispatcher that fails with a value that is not an error is an error resu
   assert.ok(result.error instanceof Error);
   assert.equal(result.error.message, "boom");
   assert.equal(result.reason, "Error (Error)");
+});
+
+test("blocked statuses are blocked results, unless blockedStatusCodes leaves them out", async (t) => {
+  const server = await serve(routes({ "/forbidden": [403], "/linkedin": [999], "/missing": [404] }));
+  t.after(server.close);
+  const checker = new LinkChecker();
+  /** @type {string[]} */
+  const blocked = [];
+  checker.on("blocked", (/** @type {LinkCheckResult} */ result) => blocked.push(result.url));
+  checker.check(`${server.url}/forbidden`).check(`${server.url}/linkedin`).check(`${server.url}/missing`);
+  const results = await checker.run();
+  assert.deepEqual(results.blocked.map((result) => [result.reason, result.status]), [["HTTP 403", 403], ["HTTP 999", 999]]);
+  assert.deepEqual(blocked, [`${server.url}/forbidden`, `${server.url}/linkedin`]);
+  assert.deepEqual(results.failure.map((result) => result.reason), ["HTTP 404"]);
+  assert.equal((await checkOne(`${server.url}/forbidden`, { blockedStatusCodes: [] })).state, "failure");
+});
+
+test("a Cloudflare challenge is blocked whatever its status, unless detectChallenges is false", async (t) => {
+  const server = await serve(routes({
+    "/challenge": [503, { "cf-mitigated": "other, challenge" }],
+    "/passed": [200, { "cf-mitigated": "challenge" }],
+  }));
+  t.after(server.close);
+  const result = await checkOne(`${server.url}/challenge`, { blockedStatusCodes: [] });
+  assert.equal(result.state, "blocked");
+  assert.equal(result.challenge, "Cloudflare");
+  const undetected = await checkOne(`${server.url}/challenge`, { detectChallenges: false });
+  assert.equal(undetected.state, "failure");
+  assert.equal(undetected.challenge, "Cloudflare");
+  assert.equal((await checkOne(`${server.url}/passed`)).state, "success");
+  assert.equal((await checkOne(`${server.url}/`)).challenge, undefined);
+});
+
+test("errors are never blocked", async () => {
+  const result = await checkOne(await closedPort(), { blockedStatusCodes: [403] });
+  assert.equal(result.state, "error");
+});
+
+test("maxConcurrencyPerHost limits requests in flight to a host, whatever its port", async (t) => {
+  let active = 0;
+  let most = 0;
+  /** @type {import("./support/server.js").Handler} */
+  const slow = (request, response) => {
+    active += 1;
+    most = Math.max(most, active);
+    setTimeout(() => {
+      active -= 1;
+      response.writeHead(200).end();
+    }, 20);
+  };
+  const first = await serve(slow);
+  const second = await serve(slow);
+  t.after(first.close);
+  t.after(second.close);
+  const checker = new LinkChecker({ concurrency: 6, maxConcurrencyPerHost: 2, methods: ["GET"] });
+  for (let index = 0; index < 3; index += 1) {
+    checker.check(`${first.url}/${index}`).check(`${second.url}/${index}`);
+  }
+  const results = await checker.run();
+  assert.equal(results.success.length, 6);
+  assert.equal(most, 2);
+});
+
+test("minHostInterval spaces the starts of requests to a host", async (t) => {
+  /** @type {number[]} */
+  const starts = [];
+  // Requests are timed as undici creates them, since the first one also waits for its connection on the server.
+  const onCreate = () => starts.push(performance.now());
+  diagnostics.subscribe("undici:request:create", onCreate);
+  t.after(() => diagnostics.unsubscribe("undici:request:create", onCreate));
+  const server = await serve(routes({ "/1": [200], "/2": [200], "/3": [200] }));
+  t.after(server.close);
+  const checker = new LinkChecker({ minHostInterval: 50, methods: ["GET"] });
+  checker.check(`${server.url}/1`).check(`${server.url}/2`).check(`${server.url}/3`);
+  await checker.run();
+  assert.equal(starts.length, 3);
+  for (let index = 1; index < starts.length; index += 1) {
+    assert.ok(starts[index] - starts[index - 1] >= 40, `started ${starts[index] - starts[index - 1]}ms apart`);
+  }
+});
+
+test("a rate-limited link pauses its host and is retried without using retries", async (t) => {
+  let count = 0;
+  const server = await serve((request, response) => {
+    count += 1;
+    response.writeHead(count === 1 ? 429 : 200).end();
+  });
+  t.after(server.close);
+  const started = performance.now();
+  const result = await checkOne(`${server.url}/`, { rateLimitBackoff: 50, methods: ["GET"] });
+  const elapsed = performance.now() - started;
+  assert.equal(result.state, "success");
+  assert.equal(count, 2);
+  assert.ok(elapsed >= 40, `waited ${elapsed}ms`);
+});
+
+test("a link still rate limited after rateLimitRetries is blocked, or failed without 429 in blockedStatusCodes", async (t) => {
+  const server = await serve(routes({ "/": [429, { "retry-after": "60" }] }));
+  t.after(server.close);
+  const started = performance.now();
+  const result = await checkOne(`${server.url}/`, { rateLimitBackoff: 1, maxRateLimitDelay: 20, methods: ["GET"] });
+  assert.ok(performance.now() - started < 5000);
+  assert.equal(result.state, "blocked");
+  assert.equal(result.reason, "HTTP 429");
+  assert.equal(server.requests.length, 3);
+  const failed = await checkOne(`${server.url}/`, { rateLimitRetries: 0, blockedStatusCodes: [], methods: ["GET"] });
+  assert.equal(failed.state, "failure");
+  assert.equal(server.requests.length, 4);
+});
+
+test("rateLimitStatusCodes selects the statuses that pause a host, which then fall back to retries", async (t) => {
+  const server = await serve(routes({ "/": [503] }));
+  t.after(server.close);
+  const result = await checkOne(`${server.url}/`, {
+    rateLimitStatusCodes: [503], rateLimitBackoff: 1, retries: 1, methods: ["GET"],
+  });
+  assert.equal(result.state, "failure");
+  assert.equal(server.requests.length, 4);
+});
+
+test("a rate limit pause delays the other links to the host", async (t) => {
+  /** @type {Record<string, number>} */
+  const starts = {};
+  let limited = false;
+  const server = await serve((request, response) => {
+    const path = String(request.url);
+    starts[path] ??= performance.now();
+    if (path === "/limited" && !limited) {
+      limited = true;
+      response.writeHead(429).end();
+    } else {
+      setTimeout(() => response.writeHead(200).end(), path === "/limited" ? 0 : 5);
+    }
+  });
+  t.after(server.close);
+  const checker = new LinkChecker({ concurrency: 1, rateLimitBackoff: 80, methods: ["GET"] });
+  checker.check(`${server.url}/limited`).check(`${server.url}/other`);
+  const started = performance.now();
+  const results = await checker.run();
+  assert.equal(results.success.length, 2);
+  assert.ok(starts["/other"] - started >= 70, `started after ${starts["/other"] - started}ms`);
 });

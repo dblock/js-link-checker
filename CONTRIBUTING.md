@@ -31,7 +31,7 @@ Tests use `node --test` under `test/`:
 
 - `test/index.test.js` covers the public exports.
 - `test/link-checker.test.js` checks links against local HTTP servers started by each test, including a local proxy.
-- `test/options.test.js`, `test/retry.test.js`, and `test/request.test.js` cover option validation, retry delays, and error classification.
+- `test/options.test.js`, `test/retry.test.js`, `test/request.test.js`, and `test/hosts.test.js` cover option validation, retry delays, error classification, and per-host limits and pauses.
 - `test/support/server.js` starts those servers and clears proxy environment variables; `npm test` runs only `test/*.test.js`.
 - `test/package.test.js` packs the archive, inspects its contents, installs it in a temporary consumer, imports it, and type-checks a TypeScript consumer against the published declarations.
 
