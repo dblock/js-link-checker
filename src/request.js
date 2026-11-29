@@ -41,6 +41,8 @@ export function errorType(error) {
  * Sends one request without following redirects. With `read`, scans the body of a successful HTML response and
  * returns its `page`, which is `null` for other successful responses; other bodies are discarded.
  *
+ * The connection stays open after `HEAD` requests too, unlike the default of undici; see DESIGN.md.
+ *
  * @param {URL} url The URL to request; its fragment is not sent.
  * @param {string} method
  * @param {Record<string, string>} headers
@@ -52,7 +54,7 @@ export function errorType(error) {
 export async function send(url, method, headers, timeout, dispatcher, read) {
   const target = new URL(url);
   target.hash = "";
-  const response = await request(target, { method, headers, dispatcher, signal: AbortSignal.timeout(timeout) });
+  const response = await request(target, { method, headers, dispatcher, reset: false, signal: AbortSignal.timeout(timeout) });
   const status = response.statusCode;
   if (!read || status < 200 || status > 299) {
     await response.body.dump();
