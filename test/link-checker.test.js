@@ -56,6 +56,8 @@ test("a link that answers HEAD with 200 succeeds", async (t) => {
     errorType: undefined,
     challenge: undefined,
     cached: false,
+    missingFragment: undefined,
+    invalidMetaRefresh: undefined,
     metadata: "metadata",
   });
   assert.equal(typeof result.headers?.date, "string");
@@ -160,8 +162,8 @@ test("redirects are followed and recorded with whether they are permanent", asyn
   assert.equal(result.state, "success");
   assert.equal(result.resultUrl, `${server.url}/new`);
   assert.deepEqual(result.redirects, [
-    { url: `${server.url}/old`, status: 301, to: `${server.url}/temporary`, permanent: true },
-    { url: `${server.url}/temporary`, status: 302, to: `${server.url}/new`, permanent: false },
+    { url: `${server.url}/old`, status: 301, to: `${server.url}/temporary`, permanent: true, metaRefresh: false },
+    { url: `${server.url}/temporary`, status: 302, to: `${server.url}/new`, permanent: false, metaRefresh: false },
   ]);
   assert.equal(result.permanentRedirect, true);
 });
@@ -445,7 +447,8 @@ test("requests use the proxy from the environment", async (t) => {
   });
   const result = await checkOne("http://example.invalid/page#fragment");
   assert.equal(result.state, "success");
-  assert.deepEqual(proxied, ["HEAD http://example.invalid/page"]);
+  // The fragment is looked for with GET, and a page that is not HTML has none to look for.
+  assert.deepEqual(proxied, ["GET http://example.invalid/page"]);
 });
 
 test("check rejects values that are not URLs", () => {

@@ -4,7 +4,7 @@ import { requestHeaders } from "./headers.js";
 /**
  * @typedef {import("./stores.js").CacheStore} CacheStore
  * @typedef {import("./options.js").Settings} Settings
- * @typedef {import("./link-checker.js").LinkCheckResult} LinkCheckResult
+ * @typedef {import("./link-checker.js").SharedResult} SharedResult
  * @typedef {import("./link-checker.js").Redirect} Redirect
  */
 
@@ -27,6 +27,7 @@ import { requestHeaders } from "./headers.js";
  * @property {string} resultUrl
  * @property {Redirect[]} redirects
  * @property {string} [challenge]
+ * @property {string[] | null} [anchors] The fragment targets of a page that was read, or `null` when it is not HTML.
  */
 
 const version = 1;
@@ -49,7 +50,8 @@ function isSafeUrl(value) {
  */
 function isRedirects(value) {
   return Array.isArray(value) && value.every((hop) => hop !== null && typeof hop === "object" &&
-    isSafeUrl(hop.url) && isSafeUrl(hop.to) && Number.isInteger(hop.status) && typeof hop.permanent === "boolean");
+    isSafeUrl(hop.url) && isSafeUrl(hop.to) && Number.isInteger(hop.status) && typeof hop.permanent === "boolean" &&
+    typeof hop.metaRefresh === "boolean");
 }
 
 /**
@@ -88,12 +90,13 @@ export class ResultCache {
   }
 
   /**
-   * The fresh cached result of a URL without a fragment, without `url` and `metadata`, or `undefined`.
+   * The fresh cached result of a URL without a fragment, or `undefined`.
    *
    * @param {URL} url
-   * @returns {Promise<Omit<LinkCheckResult, "url" | "metadata"> | undefined>}
+   * @param {boolean} read Whether the result must have read the page.
+   * @returns {Promise<SharedResult | undefined>}
    */
-  async get(url) {
+  async get(url, read) {
     /** @type {unknown} */
     let value;
     try {
@@ -102,7 +105,7 @@ export class ResultCache {
       return undefined;
     }
     const entry = this.#valid(value);
-    if (!entry) {
+    if (!entry || (read && entry.anchors === undefined)) {
       return undefined;
     }
     return {
@@ -112,12 +115,15 @@ export class ResultCache {
       method: entry.method,
       status: entry.status,
       headers: undefined,
-      redirects: entry.redirects.map(({ url: from, status, to, permanent }) => ({ url: from, status, to, permanent })),
+      redirects: entry.redirects.map(({ url: from, status, to, permanent, metaRefresh }) =>
+        ({ url: from, status, to, permanent, metaRefresh })),
       permanentRedirect: entry.redirects.some((redirect) => redirect.permanent),
       error: undefined,
       errorType: undefined,
       challenge: entry.challenge,
       cached: true,
+      invalidMetaRefresh: undefined,
+      anchors: entry.anchors === undefined ? undefined : entry.anchors && new Set(entry.anchors),
     };
   }
 
@@ -125,7 +131,7 @@ export class ResultCache {
    * Stores a result of a URL without a fragment, if it may be cached.
    *
    * @param {URL} url
-   * @param {LinkCheckResult} result
+   * @param {SharedResult} result
    * @returns {Promise<void>}
    */
   async set(url, result) {
@@ -147,6 +153,9 @@ export class ResultCache {
     };
     if (result.challenge !== undefined) {
       entry.challenge = result.challenge;
+    }
+    if (result.anchors !== undefined) {
+      entry.anchors = result.anchors && [...result.anchors];
     }
     try {
       await this.#options.store.set(this.key(url), entry);
@@ -171,7 +180,9 @@ export class ResultCache {
     if (entry.version !== version || (entry.state !== "success" && entry.state !== "blocked") || ttl === undefined || typeof entry.checkedAt !== "number" ||
       !(entry.checkedAt <= now && now - entry.checkedAt < ttl) || typeof entry.method !== "string" ||
       !Number.isInteger(entry.status) || !isSafeUrl(entry.resultUrl) || !isRedirects(entry.redirects) ||
-      !(entry.challenge === undefined || typeof entry.challenge === "string")) {
+      !(entry.challenge === undefined || typeof entry.challenge === "string") ||
+      !(entry.anchors === undefined || entry.anchors === null ||
+        (Array.isArray(entry.anchors) && entry.anchors.every((anchor) => typeof anchor === "string")))) {
       return undefined;
     }
     const status = /** @type {number} */ (entry.status);

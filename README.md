@@ -28,7 +28,7 @@ checker.check("https://example.com/missing", "README.md:7");
 const { success, failure, blocked, error } = await checker.run();
 ```
 
-A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
+A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, a `missingFragment` or an `invalidMetaRefresh` target that failed it, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
 
 A link succeeds when a request answers with a 2xx status. Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. Invalid URLs and schemes other than `http` and `https` are error results, not exceptions. The `error` event carries such a result and is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
 
@@ -47,7 +47,17 @@ const store = new FileStore("node_modules/.cache/js-link-checker");
 const checker = new LinkChecker({ cache: { ttl: 24 * 60 * 60 * 1000, blockedTtl: 60 * 60 * 1000, store } });
 ```
 
-Fragment checks and registry fallbacks are planned; see [Design](DESIGN.md).
+A link with a fragment fails when its final HTML page has no element with that `id` and no `<a>` with that `name`: its `reason` is, for example, `Missing fragment #install`, and its `missingFragment` is `install`. Such links are requested with `GET` instead of `HEAD`, and pages are scanned as they stream without running JavaScript. Fragments are percent-decoded, links to the rendered Markdown headings of GitHub match its `user-content-` ids, and a redirect with its own fragment replaces the submitted one. Empty fragments, `#top`, [text fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment/Text_fragments), pages that are not HTML, and fragments that `fragmentsToSkip` matches pass without a check; by default, it skips GitHub source line anchors such as `#L10`.
+
+```js
+import { defaultFragmentsToSkip, LinkChecker } from "js-link-checker";
+
+const checker = new LinkChecker({ fragmentsToSkip: [...defaultFragmentsToSkip, [/^https:\/\/app\.example\.com\//u, /./u]] });
+```
+
+A `<meta http-equiv="refresh">` of a page that was read is followed like a redirect, recorded with `metaRefresh: true` and the status of the page; a refresh to an invalid URL or another scheme fails with `Invalid meta refresh URL`. Pages are read for successful `GET` requests only, so set `followMetaRefresh` to request every link with `GET` and follow every refresh.
+
+Registry fallbacks are planned; see [Design](DESIGN.md).
 
 ## Configuration
 
@@ -79,6 +89,9 @@ Durations are in milliseconds.
 | `detectChallenges` | `true` | Whether an unsuccessful response with a known bot challenge is blocked whatever its status. |
 | `deduplicate` | `true` | Whether a checker checks each URL without its fragment once; `false` checks every submission. |
 | `cache` | none | Reuses results across checkers as `{ ttl, blockedTtl, store }`: successes for `ttl`, blocked results for `blockedTtl` if set, in a store with `get` and `set`. |
+| `checkFragments` | `true` | Whether a link fails when its final HTML page lacks its fragment. |
+| `fragmentsToSkip` | `defaultFragmentsToSkip` | `[urlPattern, fragmentPattern]` pairs of fragments not to check; strings match exactly and regular expressions anywhere, against the URL without its fragment and the fragment decoded or as written. |
+| `followMetaRefresh` | `false` | Whether every link is requested with `GET` so that every meta refresh is followed. |
 | `dispatcher` | an `EnvHttpProxyAgent` per run | The [undici](https://github.com/nodejs/undici) dispatcher. The default uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. |
 
 ## Contributing

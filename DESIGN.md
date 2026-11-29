@@ -29,8 +29,8 @@ Option durations are in milliseconds, following JavaScript conventions, where ru
 - `maxConcurrencyPerHost` and `minHostInterval` limit requests per host. A 429 pauses every request to that host, not only the one that was rate-limited.
 - Blocked results are reported separately from failures: 401, 403, 429, and 999 by default, and Cloudflare challenges (`cf-mitigated: challenge`). A blocked link could not be verified; it is not known to be broken.
 - Deduplication checks each URL without its fragment once per checker, and each submission still gets its own result and metadata, with its fragment carried through redirects that do not set their own. URLs with credentials are never deduplicated.
-- `checkFragments` verifies that a `#fragment` names an element `id` or an `<a name>` on the final page after redirects, always accepting an empty fragment, `#top`, and text fragments; `fragmentsToSkip` lists exceptions, such as anchors that single-page apps add with JavaScript.
-- `<meta http-equiv="refresh">` counts as a redirect, following the WHATWG shared declarative refresh steps.
+- `checkFragments` verifies that a `#fragment` names an element `id` or an `<a name>` on the final page after redirects, always accepting an empty fragment, `#top`, and text fragments; `fragmentsToSkip` lists exceptions, such as anchors that single-page apps add with JavaScript. Links whose fragment is checked are requested with `GET` instead of `HEAD`, and htmlparser2 scans the page as it streams, so the body is never buffered. A check that read the page serves every submission of its URL, but one that did not cannot serve a submission whose fragment needs it.
+- `<meta http-equiv="refresh">` counts as a redirect, following the WHATWG shared declarative refresh steps, on every page that was read: the HTML body of a successful `GET`. `followMetaRefresh` reads every page.
 - npm and npmtrends links fall back to the npm registry, which is not behind bot protection; fallbacks are an option that can be replaced or disabled.
 
 ## Caching

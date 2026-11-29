@@ -84,7 +84,7 @@ test("links with credentials are never deduplicated or cached", async (t) => {
 test("a cached success is reused by other checkers without a request", async (t) => {
   const server = await serve(routes({ "/old": [308, { location: "/new" }], "/new": [200] }));
   t.after(server.close);
-  const options = { cache: { ttl: 60_000, store: new MemoryStore() } };
+  const options = { cache: { ttl: 60_000, store: new MemoryStore() }, checkFragments: false };
   const [live] = await checkAll([[`${server.url}/old`]], options);
   assert.equal(live.cached, false);
   const [cached] = await checkAll([[`${server.url}/old#part`, "metadata"]], options);
@@ -97,12 +97,16 @@ test("a cached success is reused by other checkers without a request", async (t)
     method: "HEAD",
     status: 200,
     headers: undefined,
-    redirects: [{ url: `${server.url}/old#part`, status: 308, to: `${server.url}/new#part`, permanent: true }],
+    redirects: [
+      { url: `${server.url}/old#part`, status: 308, to: `${server.url}/new#part`, permanent: true, metaRefresh: false },
+    ],
     permanentRedirect: true,
     error: undefined,
     errorType: undefined,
     challenge: undefined,
     cached: true,
+    missingFragment: undefined,
+    invalidMetaRefresh: undefined,
     metadata: "metadata",
   });
 });
@@ -177,7 +181,7 @@ test("malformed entries are ignored", async (t) => {
     entry = value;
   } };
   await checkAll([[`${server.url}/`]], { cache: { ttl: 60_000, store: capture } });
-  const hop = { url: `${server.url}/a`, status: 301, to: `${server.url}/b`, permanent: true };
+  const hop = { url: `${server.url}/a`, status: 301, to: `${server.url}/b`, permanent: true, metaRefresh: false };
   const variants = [
     null, "entry", { ...entry, version: 0 }, { ...entry, state: "failure" }, { ...entry, checkedAt: "now" },
     { ...entry, checkedAt: Date.now() + 60_000 }, { ...entry, method: 1 }, { ...entry, status: 404 },
@@ -185,7 +189,8 @@ test("malformed entries are ignored", async (t) => {
     { ...entry, resultUrl: "http://user@example.com/" }, { ...entry, redirects: {} },
     { ...entry, redirects: [null] }, { ...entry, redirects: [{ ...hop, status: "301" }] },
     { ...entry, redirects: [{ ...hop, permanent: 1 }] }, { ...entry, redirects: [{ ...hop, to: 1 }] },
-    { ...entry, challenge: 1 }, { ...entry, state: "blocked", status: 404 },
+    { ...entry, redirects: [{ ...hop, metaRefresh: "no" }] }, { ...entry, challenge: 1 },
+    { ...entry, state: "blocked", status: 404 }, { ...entry, anchors: "a" }, { ...entry, anchors: [1] },
   ];
   const requests = server.requests.length;
   for (const value of variants) {
