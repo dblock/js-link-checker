@@ -20,6 +20,14 @@ test("options default to the documented values", () => {
     retryJitter: 0,
     maxRetryDelay: 60_000,
     respectRetryAfter: false,
+    maxConcurrencyPerHost: null,
+    minHostInterval: 0,
+    rateLimitRetries: 2,
+    rateLimitStatusCodes: [429],
+    rateLimitBackoff: 1000,
+    maxRateLimitDelay: 30_000,
+    blockedStatusCodes: [401, 403, 429, 999],
+    detectChallenges: true,
     dispatcher: undefined,
   });
   assert.ok(Object.isFrozen(options));
@@ -36,6 +44,7 @@ test("undefined options keep their defaults, and options are copied", () => {
   assert.deepEqual(options.retryStatusCodes, [500]);
   assert.deepEqual(options.hostHeaders, [["a", {}]]);
   assert.equal(new LinkChecker({ retryStatusCodes: null }).options.retryStatusCodes, null);
+  assert.equal(new LinkChecker({ maxConcurrencyPerHost: 2 }).options.maxConcurrencyPerHost, 2);
   const dispatcher = new Agent();
   assert.equal(new LinkChecker({ dispatcher }).options.dispatcher, dispatcher);
 });
@@ -68,6 +77,14 @@ const invalid = [
   [{ hostHeaders: [["example.com"]] }, /^Option hostHeaders must pair each host name or regular expression with headers\.$/u],
   [{ hostHeaders: [[1, {}]] }, /pair each host/u],
   [{ hostHeaders: { "example.com": { A: 1 } } }, /^Option hostHeaders\[example\.com\] must be an object/u],
+  [{ maxConcurrencyPerHost: 0 }, /^Option maxConcurrencyPerHost must be an integer at least 1, got 0\.$/u],
+  [{ minHostInterval: -1 }, /minHostInterval/u],
+  [{ rateLimitRetries: 0.5 }, /rateLimitRetries/u],
+  [{ rateLimitBackoff: -1 }, /rateLimitBackoff/u],
+  [{ maxRateLimitDelay: -1 }, /maxRateLimitDelay/u],
+  [{ rateLimitStatusCodes: null }, /^Option rateLimitStatusCodes must be an array of status codes from 100 to 999\.$/u],
+  [{ blockedStatusCodes: [1000] }, /^Option blockedStatusCodes must be an array of status codes/u],
+  [{ detectChallenges: 1 }, /^Option detectChallenges must be a boolean\.$/u],
   [{ dispatcher: {} }, /^Option dispatcher must be an undici Dispatcher\.$/u],
   [{ dispatcher: null }, /dispatcher/u],
 ];

@@ -31,6 +31,19 @@ import { version } from "./version.js";
  * @property {number} [maxRetryDelay] The longest retry delay; defaults to 60000.
  * @property {boolean} [respectRetryAfter] Whether a longer `Retry-After` delay replaces the computed retry delay;
  *   defaults to `false`.
+ * @property {number | null} [maxConcurrencyPerHost] The most requests in flight to one host, or `null` for no limit;
+ *   defaults to `null`.
+ * @property {number} [minHostInterval] The shortest time between the starts of requests to one host; defaults to 0.
+ * @property {number} [rateLimitRetries] Retries of a link after rate-limited responses, besides `retries`; defaults to
+ *   2.
+ * @property {number[]} [rateLimitStatusCodes] Status codes that pause the host; defaults to 429.
+ * @property {number} [rateLimitBackoff] The first pause of a rate-limited host, doubled by each further rate-limited
+ *   response; defaults to 1000.
+ * @property {number} [maxRateLimitDelay] The longest pause of a rate-limited host; defaults to 30000.
+ * @property {number[]} [blockedStatusCodes] Final status codes reported as blocked rather than failed; defaults to 401,
+ *   403, 429, and 999.
+ * @property {boolean} [detectChallenges] Whether unsuccessful responses with a known bot challenge, such as
+ *   Cloudflare's, are blocked whatever their status; defaults to `true`.
  * @property {Dispatcher} [dispatcher] The undici dispatcher for requests. By default each run creates an
  *   `EnvHttpProxyAgent`, which uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables, and closes
  *   it when the run ends.
@@ -52,6 +65,14 @@ import { version } from "./version.js";
  * @property {number} retryJitter
  * @property {number} maxRetryDelay
  * @property {boolean} respectRetryAfter
+ * @property {number | null} maxConcurrencyPerHost
+ * @property {number} minHostInterval
+ * @property {number} rateLimitRetries
+ * @property {number[]} rateLimitStatusCodes
+ * @property {number} rateLimitBackoff
+ * @property {number} maxRateLimitDelay
+ * @property {number[]} blockedStatusCodes
+ * @property {boolean} detectChallenges
  * @property {Dispatcher | undefined} dispatcher
  */
 
@@ -71,6 +92,14 @@ const defaults = {
   retryJitter: 0,
   maxRetryDelay: 60_000,
   respectRetryAfter: false,
+  maxConcurrencyPerHost: null,
+  minHostInterval: 0,
+  rateLimitRetries: 2,
+  rateLimitStatusCodes: [429],
+  rateLimitBackoff: 1000,
+  maxRateLimitDelay: 30_000,
+  blockedStatusCodes: [401, 403, 429, 999],
+  detectChallenges: true,
 };
 
 const names = new Set([...Object.keys(defaults), "dispatcher"]);
@@ -150,18 +179,27 @@ function methods(value) {
 }
 
 /**
+ * @param {string} name
  * @param {unknown} value
- * @returns {number[] | null}
+ * @returns {number[]}
  */
-function statusCodes(value) {
-  if (value === null) {
-    return null;
-  }
-  if (!Array.isArray(value) ||
-    !value.every((code) => Number.isInteger(code) && code >= 100 && code <= 999)) {
-    throw new TypeError("Option retryStatusCodes must be null or an array of status codes from 100 to 999.");
+function statusCodes(name, value) {
+  if (!Array.isArray(value) || !value.every((code) => Number.isInteger(code) && code >= 100 && code <= 999)) {
+    throw new TypeError(`Option ${name} must be ${name === "retryStatusCodes" ? "null or " : ""}an array of status codes from 100 to 999.`);
   }
   return [...value];
+}
+
+/**
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function boolean(name, value) {
+  if (typeof value !== "boolean") {
+    throw new TypeError(`Option ${name} must be a boolean.`);
+  }
+  return value;
 }
 
 /**
@@ -185,9 +223,6 @@ export function resolveOptions(options = {}) {
   if (typeof value.userAgent !== "string") {
     throw new TypeError("Option userAgent must be a string.");
   }
-  if (typeof value.respectRetryAfter !== "boolean") {
-    throw new TypeError("Option respectRetryAfter must be a boolean.");
-  }
   const dispatcher = /** @type {unknown} */ (given.dispatcher);
   if (dispatcher !== undefined && (dispatcher === null || typeof dispatcher !== "object" ||
     typeof (/** @type {{ dispatch?: unknown }} */ (dispatcher)).dispatch !== "function")) {
@@ -202,12 +237,21 @@ export function resolveOptions(options = {}) {
     maxRedirects: number("maxRedirects", value.maxRedirects, { integer: true }),
     concurrency: number("concurrency", value.concurrency, { minimum: 1, integer: true }),
     retries: number("retries", value.retries, { integer: true }),
-    retryStatusCodes: statusCodes(value.retryStatusCodes),
+    retryStatusCodes: value.retryStatusCodes === null ? null : statusCodes("retryStatusCodes", value.retryStatusCodes),
     retryDelay: number("retryDelay", value.retryDelay, {}),
     retryBackoff: number("retryBackoff", value.retryBackoff, { minimum: 1 }),
     retryJitter: number("retryJitter", value.retryJitter, { maximum: 1 }),
     maxRetryDelay: number("maxRetryDelay", value.maxRetryDelay, {}),
-    respectRetryAfter: value.respectRetryAfter,
+    respectRetryAfter: boolean("respectRetryAfter", value.respectRetryAfter),
+    maxConcurrencyPerHost: value.maxConcurrencyPerHost === null ? null :
+      number("maxConcurrencyPerHost", value.maxConcurrencyPerHost, { minimum: 1, integer: true }),
+    minHostInterval: number("minHostInterval", value.minHostInterval, {}),
+    rateLimitRetries: number("rateLimitRetries", value.rateLimitRetries, { integer: true }),
+    rateLimitStatusCodes: statusCodes("rateLimitStatusCodes", value.rateLimitStatusCodes),
+    rateLimitBackoff: number("rateLimitBackoff", value.rateLimitBackoff, {}),
+    maxRateLimitDelay: number("maxRateLimitDelay", value.maxRateLimitDelay, {}),
+    blockedStatusCodes: statusCodes("blockedStatusCodes", value.blockedStatusCodes),
+    detectChallenges: boolean("detectChallenges", value.detectChallenges),
     dispatcher: /** @type {Dispatcher | undefined} */ (dispatcher),
   });
 }

@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { EnvHttpProxyAgent } from "undici";
 import { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
 import { requestHeaders } from "./headers.js";
+import { HostLimiter } from "./hosts.js";
 import { resolveOptions } from "./options.js";
 import { errorType, send } from "./request.js";
 import { parseRetryAfter, retryDelay } from "./retry.js";
@@ -16,8 +17,16 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  */
 
 /**
- * The outcome of a check. `blocked` is reserved for links that could not be verified, such as rate-limited ones; this
- * version does not report it yet.
+ * What the requests of one run share.
+ *
+ * @typedef {object} Run
+ * @property {Dispatcher} dispatcher
+ * @property {HostLimiter} hosts
+ */
+
+/**
+ * The outcome of a check. A `blocked` link answered with a status or bot challenge that bot protection uses, such as
+ * 403 or 429, so it could not be verified; it is not known to be broken.
  *
  * @typedef {"success" | "failure" | "error" | "blocked"} ResultState
  */
@@ -48,6 +57,8 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * @property {boolean} permanentRedirect Whether any of the redirects was permanent.
  * @property {Error | undefined} error The error, for an `error` result.
  * @property {ErrorType | undefined} errorType Whether the error was a timeout, a connection error, or another error.
+ * @property {string | undefined} challenge The name of the bot challenge that the final response carries, such as
+ *   `Cloudflare`, or `undefined`.
  * @property {unknown} metadata The metadata submitted with the link.
  */
 
@@ -61,7 +72,7 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * What one method's request, with its redirects, ended with.
  *
  * @typedef {object} Attempt
- * @property {URL | string} url
+ * @property {URL | string} url The last URL requested, or the submitted URL when it could not be parsed.
  * @property {string | undefined} method
  * @property {number} [status]
  * @property {ResponseHeaders} [headers]
@@ -87,6 +98,28 @@ function withoutFragment(url) {
  */
 function isHttp(url) {
   return url.protocol === "http:" || url.protocol === "https:";
+}
+
+/**
+ * Known bot challenges: their name, and the response header and value that identify them.
+ *
+ * @type {[string, string, string][]}
+ */
+const challenges = [
+  // https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/
+  ["Cloudflare", "cf-mitigated", "challenge"],
+];
+
+/**
+ * @param {ResponseHeaders} headers
+ * @returns {string | undefined}
+ */
+function challenge(headers) {
+  const found = challenges.find(([, header, value]) => {
+    const given = headers[header];
+    return given !== undefined && [given].flat().join(",").split(",").some((part) => part.trim() === value);
+  });
+  return found?.[0];
 }
 
 /**
@@ -124,7 +157,7 @@ function errorReason(error, type) {
 /**
  * Checks lists of HTTP and HTTPS links in process.
  *
- * Results are emitted as `result` and then as their state: `success`, `failure`, or `error`. An `error` result is
+ * Results are emitted as `result` and then as their state: `success`, `failure`, `blocked`, or `error`. An `error` result is
  * emitted only when there are `error` listeners, so that it is never thrown the way an `EventEmitter` throws unhandled
  * `error` events; it is a link that could not be checked, not a failure of the checker.
  */
@@ -209,10 +242,12 @@ export class LinkChecker extends EventEmitter {
    */
   async #run() {
     const dispatcher = this.#settings.dispatcher ?? new EnvHttpProxyAgent();
+    /** @type {Run} */
+    const run = { dispatcher, hosts: new HostLimiter(this.#settings) };
     try {
       while (this.#queue.length > 0) {
         const workers = Math.min(this.#settings.concurrency, this.#queue.length);
-        await Promise.all(Array.from({ length: workers }, () => this.#work(dispatcher)));
+        await Promise.all(Array.from({ length: workers }, () => this.#work(run)));
       }
     } finally {
       if (!this.#settings.dispatcher) {
@@ -230,12 +265,12 @@ export class LinkChecker extends EventEmitter {
   }
 
   /**
-   * @param {Dispatcher} dispatcher
+   * @param {Run} run
    * @returns {Promise<void>}
    */
-  async #work(dispatcher) {
+  async #work(run) {
     for (let item = this.#queue.shift(); item; item = this.#queue.shift()) {
-      const result = await this.#checkLink(item.url, item.metadata, dispatcher);
+      const result = await this.#checkLink(item.url, item.metadata, run);
       this.#results[result.state].push(result);
       this.#emit("result", result);
       this.#emit(result.state, result);
@@ -260,10 +295,10 @@ export class LinkChecker extends EventEmitter {
   /**
    * @param {string} url
    * @param {unknown} metadata
-   * @param {Dispatcher} dispatcher
+   * @param {Run} run
    * @returns {Promise<LinkCheckResult>}
    */
-  async #checkLink(url, metadata, dispatcher) {
+  async #checkLink(url, metadata, run) {
     /** @type {URL} */
     let parsed;
     try {
@@ -277,19 +312,29 @@ export class LinkChecker extends EventEmitter {
     }
     const settings = this.#settings;
     let retriesLeft = settings.retries;
+    let rateLimitRetriesLeft = settings.rateLimitRetries;
     let retryCount = 0;
     /** @type {Attempt | undefined} */
     let attempt;
     for (const method of settings.methods) {
-      attempt = await this.#follow(parsed, method, dispatcher);
-      while (!this.#succeeded(attempt) && retriesLeft > 0 && this.#retryable(attempt)) {
-        retriesLeft -= 1;
-        retryCount += 1;
-        const delay = retryDelay(settings, retryCount, parseRetryAfter(attempt.headers?.["retry-after"]));
-        if (delay > 0) {
-          await sleep(delay);
+      attempt = await this.#follow(parsed, method, run);
+      while (!this.#succeeded(attempt)) {
+        const retryAfter = parseRetryAfter(attempt.headers?.["retry-after"]);
+        if (rateLimitRetriesLeft > 0 && this.#rateLimited(attempt)) {
+          // The pause delays this retry and every other request to the host.
+          rateLimitRetriesLeft -= 1;
+          run.hosts.pause(/** @type {URL} */ (attempt.url).hostname, retryAfter);
+        } else if (retriesLeft > 0 && this.#retryable(attempt)) {
+          retriesLeft -= 1;
+          retryCount += 1;
+          const delay = retryDelay(settings, retryCount, retryAfter);
+          if (delay > 0) {
+            await sleep(delay);
+          }
+        } else {
+          break;
         }
-        attempt = await this.#follow(parsed, method, dispatcher);
+        attempt = await this.#follow(parsed, method, run);
       }
       if (this.#succeeded(attempt)) {
         break;
@@ -304,6 +349,24 @@ export class LinkChecker extends EventEmitter {
    */
   #succeeded(attempt) {
     return attempt.status !== undefined && attempt.status >= 200 && attempt.status <= 299;
+  }
+
+  /**
+   * @param {Attempt} attempt
+   * @returns {boolean}
+   */
+  #rateLimited(attempt) {
+    return attempt.status !== undefined && this.#settings.rateLimitStatusCodes.includes(attempt.status);
+  }
+
+  /**
+   * @param {Attempt} attempt
+   * @returns {boolean}
+   */
+  #blocked(attempt) {
+    const settings = this.#settings;
+    return settings.blockedStatusCodes.includes(/** @type {number} */ (attempt.status)) ||
+      (settings.detectChallenges && challenge(/** @type {ResponseHeaders} */ (attempt.headers)) !== undefined);
   }
 
   /**
@@ -327,10 +390,10 @@ export class LinkChecker extends EventEmitter {
    *
    * @param {URL} start
    * @param {string} method
-   * @param {Dispatcher} dispatcher
+   * @param {Run} run
    * @returns {Promise<Attempt>}
    */
-  async #follow(start, method, dispatcher) {
+  async #follow(start, method, run) {
     const settings = this.#settings;
     /** @type {Redirect[]} */
     const redirects = [];
@@ -339,10 +402,17 @@ export class LinkChecker extends EventEmitter {
     for (;;) {
       /** @type {{ status: number, headers: ResponseHeaders }} */
       let response;
+      const host = url.hostname;
+      await run.hosts.acquire(host);
       try {
-        response = await send(url, method, requestHeaders(url, settings), settings.timeout, dispatcher);
+        response = await send(url, method, requestHeaders(url, settings), settings.timeout, run.dispatcher);
       } catch (error) {
         return { url, method, error: toError(error), redirects };
+      } finally {
+        run.hosts.release(host);
+      }
+      if (!settings.rateLimitStatusCodes.includes(response.status)) {
+        run.hosts.reset(host);
       }
       const location = response.headers.location;
       if (!redirectCodes.has(response.status) || location === undefined) {
@@ -403,16 +473,25 @@ export class LinkChecker extends EventEmitter {
         headers: undefined,
         error: attempt.error,
         errorType: type,
+        challenge: undefined,
       };
+    }
+    /** @type {ResultState} */
+    let state = "failure";
+    if (this.#succeeded(attempt)) {
+      state = "success";
+    } else if (this.#blocked(attempt)) {
+      state = "blocked";
     }
     return {
       ...common,
-      state: this.#succeeded(attempt) ? "success" : "failure",
+      state,
       reason: `HTTP ${attempt.status}`,
       status: attempt.status,
       headers: attempt.headers,
       error: undefined,
       errorType: undefined,
+      challenge: challenge(/** @type {ResponseHeaders} */ (attempt.headers)),
     };
   }
 }

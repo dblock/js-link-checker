@@ -25,14 +25,18 @@ const checker = new LinkChecker({ retries: 2, retryDelay: 1000, retryBackoff: 2 
 checker.on("failure", (result) => console.log(`${result.metadata}: ${result.url} (${result.reason})`));
 checker.check("https://example.com/", "README.md:3");
 checker.check("https://example.com/missing", "README.md:7");
-const { success, failure, error } = await checker.run();
+const { success, failure, blocked, error } = await checker.run();
 ```
 
-A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`).
+A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), and the name of a bot `challenge`, such as `Cloudflare`.
 
 A link succeeds when a request answers with a 2xx status. Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. Invalid URLs and schemes other than `http` and `https` are error results, not exceptions. The `error` event carries such a result and is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
 
-Blocked results, per-host limits, deduplication, caching, fragment checks, and registry fallbacks are planned; see [Design](DESIGN.md).
+Bot protection often answers automated requests with 401, 403, 429, or a non-standard status, such as LinkedIn's 999, although the page exists. A link whose final status is in `blockedStatusCodes`, or whose response carries the `cf-mitigated: challenge` header of a Cloudflare challenge, is `blocked`: it could not be verified, but it is not known to be broken. Errors are never blocked.
+
+A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries.
+
+Deduplication, caching, fragment checks, and registry fallbacks are planned; see [Design](DESIGN.md).
 
 ## Configuration
 
@@ -54,6 +58,14 @@ Durations are in milliseconds.
 | `retryJitter` | `0` | The largest random fraction, from 0 to 1, added to each retry delay. |
 | `maxRetryDelay` | `60000` | The longest retry delay. |
 | `respectRetryAfter` | `false` | Whether a longer `Retry-After` delay replaces the computed retry delay. |
+| `maxConcurrencyPerHost` | `null` | The most requests in flight to one host; `null` is unlimited. |
+| `minHostInterval` | `0` | The shortest time between the starts of requests to one host. |
+| `rateLimitRetries` | `2` | Retries of a link after rate-limited responses, besides `retries`; `0` disables rate limit pauses. |
+| `rateLimitStatusCodes` | `[429]` | Statuses that pause their host. |
+| `rateLimitBackoff` | `1000` | The first pause of a rate-limited host. |
+| `maxRateLimitDelay` | `30000` | The longest pause of a rate-limited host. |
+| `blockedStatusCodes` | `[401, 403, 429, 999]` | Final statuses reported as blocked rather than failed; `[]` reports them as failures. |
+| `detectChallenges` | `true` | Whether an unsuccessful response with a known bot challenge is blocked whatever its status. |
 | `dispatcher` | an `EnvHttpProxyAgent` per run | The [undici](https://github.com/nodejs/undici) dispatcher. The default uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. |
 
 ## Contributing
