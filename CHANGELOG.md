@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.1 (Next)
+## 0.2.0 (Next)
 
+- [#17](https://github.com/dblock/js-link-checker/pull/17): Keep host request limits, and rate limit pauses and backoff across runs of a checker - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/11/29)

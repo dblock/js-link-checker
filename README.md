@@ -101,7 +101,7 @@ Each link is requested with `HEAD` and, if that fails, with `GET`, following red
 
 ### Rate Limits
 
-A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries.
+A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries. These limits, pauses, and their backoff carry over to later runs of the same checker, so a checker that checks links in batches, such as one batch per file, keeps waiting on a host that rate-limits it.
 
 ### Blocked Links
 
