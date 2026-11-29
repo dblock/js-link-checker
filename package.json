@@ -33,7 +33,8 @@
     "lint:code": "eslint .",
     "lint:types": "tsc --project tsconfig.json",
     "lint:markdown": "eslint --config eslint.config-markdown.js \"*.md\"",
-    "package:check": "node --test test/package.test.js"
+    "package:check": "node --test test/package.test.js",
+    "logo": "node scripts/logo.js"
   },
   "repository": {
     "type": "git",

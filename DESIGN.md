@@ -46,6 +46,10 @@ A store is any object with asynchronous `get` and `set`. `FileStore(directory)` 
 
 The source is JavaScript with JSDoc types. `tsc --checkJs` type-checks it in lint, and `tsc --emitDeclarationOnly` generates the published `types/` declarations when packing, so published code is the code that runs and tests.
 
+## Logo
+
+`assets/logo.svg` is artwork made for this project: two interlocking chain links on a JavaScript-yellow tile, the lower link broken, with "JS" in the corner. The J and S are the glyph paths of the [community JavaScript logo](https://github.com/voodootikigod/logo.js), scaled down, so the letters match the familiar logo and render without fonts; they are under the MIT License, whose notice is in [the asset license](assets/LICENSE) and in a comment of the generated logo. `scripts/logo.js` generates it; run `npm run logo` after changing the script, and `test/logo.test.js` fails when the committed asset is out of date. `.gitattributes` keeps the asset at LF line endings so the comparison passes on Windows.
+
 ## Out of Scope
 
 Crawling or extracting links from HTML or Markdown, a command-line interface, browsers, out-of-process checkers, a synchronous API, ESLint-specific behavior, and schemes other than `http` and `https`.
