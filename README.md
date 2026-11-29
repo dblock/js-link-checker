@@ -18,7 +18,7 @@ Requires Node.js `^22.19.0 || >=24.0.0`. The package is ESM-only and includes Ty
 
 ## Usage
 
-Queue links with `check(url, metadata)`, then `run()` the checker. Each result is emitted as `result` and as its state, and `run()` resolves to every result grouped by state.
+Queue links with `check(url, metadata)`, then `run()` the checker. Each result is emitted twice, as a `result` event and as an event named after its state (`success`, `failure`, `blocked`, or `error`), and `run()` resolves to every result grouped by state.
 
 ```js
 import { LinkChecker } from "js-link-checker";
@@ -38,48 +38,30 @@ import { checkUrls } from "js-link-checker";
 const results = await checkUrls(["https://example.com/", "https://example.com/missing"]);
 ```
 
-A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, a `missingFragment` or an `invalidMetaRefresh` target that failed it, the `fallbacks` it succeeded with, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
+A link succeeds when a request answers with a 2xx status, fails when it doesn't, and is blocked when bot protection kept it from being verified (see [Blocked Links](#blocked-links)). An invalid URL, a scheme other than `http` and `https`, a timeout, or a connection error is an `error` result, never an exception. The `error` event is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
 
-A link succeeds when a request answers with a 2xx status. Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. Invalid URLs and schemes other than `http` and `https` are error results, not exceptions. The `error` event carries such a result and is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
+Each result has these properties.
 
-Bot protection often answers automated requests with 401, 403, 429, or a non-standard status, such as LinkedIn's 999, although the page exists. A link whose final status is in `blockedStatusCodes`, or whose response carries the `cf-mitigated: challenge` header of a Cloudflare challenge, is `blocked`: it could not be verified, but it is not known to be broken. Errors are never blocked.
+| Property | Description |
+| --- | --- |
+| `url`, `metadata` | The URL and metadata as submitted. |
+| `state` | `success`, `failure`, `blocked`, or `error`. |
+| `reason` | A stable explanation, such as `HTTP 404`, `Timeout`, `Redirect loop`, `Missing fragment #install`, or `Fallback`. |
+| `status`, `method`, `headers` | The final status, method, and response headers; `undefined` for an error. |
+| `resultUrl` | The final URL after redirects, with the submitted fragment unless a redirect replaced it. |
+| `redirects`, `permanentRedirect` | The redirects followed, oldest first, as `{ url, status, to, permanent, metaRefresh }`, and whether any was permanent. |
+| `missingFragment` | The fragment, without `#`, that the final page lacks. |
+| `invalidMetaRefresh` | A meta refresh target that is not a valid HTTP or HTTPS URL. |
+| `fallbacks` | The fallback URLs whose success the result is; empty when the link itself was checked. |
+| `error`, `errorType` | For an error, the error and whether it was a `timeout`, a `connection` error, or `other`. Redirect loops, too many redirects, and unsupported schemes are a `RedirectLoopError`, a `RedirectLimitError`, and an `UnsupportedSchemeError`, which the package exports. |
+| `challenge` | The name of a bot challenge on the final response, such as `Cloudflare`. |
+| `cached` | Whether the result came from the cache; cached results have no `headers`. |
 
-A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries.
-
-A checker checks each URL once, however many times it is queued and whatever its fragment, and each submission still gets its own result with its own `url`, `metadata`, and fragment carried through the redirects. URLs with credentials are always checked on their own.
-
-Results can also be reused across checkers and runs with a cache, which stores successes for `ttl` and, when `blockedTtl` is set, blocked results; failures, errors, and URLs with credentials are never stored. A store is any object with asynchronous `get` and `set`, such as a `FileStore`, which keeps one JSON file per entry and is safe for parallel processes, or a `MemoryStore`. Cached results have no `headers`.
-
-```js
-import { FileStore, LinkChecker } from "js-link-checker";
-
-const store = new FileStore("node_modules/.cache/js-link-checker");
-const checker = new LinkChecker({ cache: { ttl: 24 * 60 * 60 * 1000, blockedTtl: 60 * 60 * 1000, store } });
-```
-
-A link with a fragment fails when its final HTML page has no element with that `id` and no `<a>` with that `name`: its `reason` is, for example, `Missing fragment #install`, and its `missingFragment` is `install`. Such links are requested with `GET` instead of `HEAD`, and pages are scanned as they stream without running JavaScript. Fragments are percent-decoded, links to the rendered Markdown headings of GitHub match its `user-content-` ids, and a redirect with its own fragment replaces the submitted one. Empty fragments, `#top`, [text fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment/Text_fragments), pages that are not HTML, and fragments that `fragmentsToSkip` matches pass without a check; by default, it skips GitHub source line anchors such as `#L10`.
-
-```js
-import { defaultFragmentsToSkip, LinkChecker } from "js-link-checker";
-
-const checker = new LinkChecker({ fragmentsToSkip: [...defaultFragmentsToSkip, [/^https:\/\/app\.example\.com\//u, /./u]] });
-```
-
-A `<meta http-equiv="refresh">` of a page that was read is followed like a redirect, recorded with `metaRefresh: true` and the status of the page; a refresh to an invalid URL or another scheme fails with `Invalid meta refresh URL`. Pages are read for successful `GET` requests only, so set `followMetaRefresh` to request every link with `GET` and follow every refresh.
-
-Bot protection blocks npm package pages and npmtrends comparisons, so by default they are checked with the npm registry documents of their packages instead: when every one succeeds, the link succeeds with the reason `Fallback`, the registry URLs in `fallbacks`, and no request to the link, its fragment, or a `status`. Otherwise, the link itself is checked. `fallbacks` replaces `npmFallbacks` with any function that maps a URL to `{ url, headers }` fallbacks, whose `headers` replace those of the checker, and `null` turns fallbacks off.
-
-```js
-import { LinkChecker, npmFallbacks } from "js-link-checker";
-
-const fallbacks = (url) => url.hostname === "pypi.org" ?
-  [{ url: `https://pypi.org/pypi/${url.pathname.split("/")[2]}/json` }] : npmFallbacks(url);
-const checker = new LinkChecker({ fallbacks });
-```
+The package also exports its `version`.
 
 ## Configuration
 
-Durations are in milliseconds.
+Pass options to `new LinkChecker(options)` or `checkUrls(urls, options)`. Durations are in milliseconds.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -112,6 +94,55 @@ Durations are in milliseconds.
 | `followMetaRefresh` | `false` | Whether every link is requested with `GET` so that every meta refresh is followed. |
 | `fallbacks` | `npmFallbacks` | A function that maps a URL to `{ url, headers }` fallbacks to check instead, or `null`. |
 | `dispatcher` | an `EnvHttpProxyAgent` per run | The [undici](https://github.com/nodejs/undici) dispatcher. The default uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. |
+
+### Requests and Retries
+
+Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. A checker checks each URL once, however many times it is queued and whatever its fragment, and each submission still gets its own result with its own `url`, `metadata`, and fragment carried through the redirects. URLs with credentials are always checked on their own.
+
+### Rate Limits
+
+A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries.
+
+### Blocked Links
+
+Bot protection often answers automated requests with 401, 403, 429, or a non-standard status, such as LinkedIn's 999, although the page exists. A link whose final status is in `blockedStatusCodes`, or whose response carries the `cf-mitigated: challenge` header of a Cloudflare challenge, is `blocked`: it could not be verified, but it is not known to be broken. Errors are never blocked.
+
+### Caching
+
+Results can be reused across checkers and runs with a cache, which stores successes for `ttl` and, when `blockedTtl` is set, blocked results; failures, errors, and URLs with credentials are never stored. A store is any object with asynchronous `get` and `set`, such as a `FileStore`, which keeps one JSON file per entry and is safe for parallel processes, or a `MemoryStore`.
+
+```js
+import { FileStore, LinkChecker } from "js-link-checker";
+
+const store = new FileStore("node_modules/.cache/js-link-checker");
+const checker = new LinkChecker({ cache: { ttl: 24 * 60 * 60 * 1000, blockedTtl: 60 * 60 * 1000, store } });
+```
+
+### Fragments
+
+A link with a fragment fails when its final HTML page has no element with that `id` and no `<a>` with that `name`: its `reason` is, for example, `Missing fragment #install`, and its `missingFragment` is `install`. Such links are requested with `GET` instead of `HEAD`, and pages are scanned as they stream without running JavaScript. Fragments are percent-decoded, links to the rendered Markdown headings of GitHub match its `user-content-` ids, and a redirect with its own fragment replaces the submitted one. Empty fragments, `#top`, [text fragments](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment/Text_fragments), pages that are not HTML, and fragments that `fragmentsToSkip` matches pass without a check; by default, it skips GitHub source line anchors such as `#L10`.
+
+```js
+import { defaultFragmentsToSkip, LinkChecker } from "js-link-checker";
+
+const checker = new LinkChecker({ fragmentsToSkip: [...defaultFragmentsToSkip, [/^https:\/\/app\.example\.com\//u, /./u]] });
+```
+
+### Meta Refresh
+
+A `<meta http-equiv="refresh">` of a page that was read is followed like a redirect, recorded with `metaRefresh: true` and the status of the page; a refresh to an invalid URL or another scheme fails with `Invalid meta refresh URL`. Pages are read for successful `GET` requests only, so set `followMetaRefresh` to request every link with `GET` and follow every refresh.
+
+### Fallbacks
+
+Bot protection blocks npm package pages and npmtrends comparisons, so by default they are checked with the npm registry documents of their packages instead: when every one succeeds, the link succeeds with the reason `Fallback`, the registry URLs in `fallbacks`, and no request to the link, its fragment, or a `status`. Otherwise, the link itself is checked. `fallbacks` replaces `npmFallbacks` with any function that maps a URL to `{ url, headers }` fallbacks, whose `headers` replace those of the checker, and `null` turns fallbacks off.
+
+```js
+import { LinkChecker, npmFallbacks } from "js-link-checker";
+
+const fallbacks = (url) => url.hostname === "pypi.org" ?
+  [{ url: `https://pypi.org/pypi/${url.pathname.split("/")[2]}/json` }] : npmFallbacks(url);
+const checker = new LinkChecker({ fallbacks });
+```
 
 ## Contributing
 
