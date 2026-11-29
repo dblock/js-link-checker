@@ -14,15 +14,17 @@ concurrency:
 
 jobs:
   package:
-    name: Validate Package on ${{ matrix.entry.os }}
+    name: Validate Package on ${{ matrix.entry.os }} with npm ${{ matrix.entry.npm }}
     runs-on: ${{ matrix.entry.os }}
     strategy:
       fail-fast: false
       matrix:
         entry:
-          - { os: ubuntu-latest }
-          - { os: macos-latest }
-          - { os: windows-latest }
+          - { os: ubuntu-latest, npm: bundled }
+          - { os: macos-latest, npm: bundled }
+          - { os: windows-latest, npm: bundled }
+          # The npm version that release.yml publishes with.
+          - { os: ubuntu-latest, npm: '12.2.3' }
     steps:
       - name: Check Out Source
         uses: actions/checkout@v7.0.1
@@ -31,6 +33,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Set Up npm ${{ matrix.entry.npm }}
+        if: matrix.entry.npm != 'bundled'
+        run: npm install --global npm@${{ matrix.entry.npm }}
       - name: Install Dependencies
         run: npm ci
       - name: Validate Packed Consumer

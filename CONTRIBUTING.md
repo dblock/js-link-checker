@@ -14,7 +14,7 @@ npm run test:coverage
 npm run package:check
 ```
 
-Run `npm test` and `npm run lint` before every push, including updates to a PR. Run final checks before committing and reuse their results for the push when tested content and configuration have not changed. `npm test` includes the packed-consumer test; `npm run package:check` runs it alone. `PACKAGE_ARCHIVE` selects an existing archive for that test; an unset or empty value packs a fresh one.
+Run `npm test` and `npm run lint` before every push, including updates to a PR. Run final checks before committing and reuse their results for the push when tested content and configuration have not changed. `npm test` includes the packed-consumer test; `npm run package:check` runs it alone. `PACKAGE_ARCHIVE` selects an existing archive for that test; an unset or empty value packs a fresh one. `test/release.test.js` runs a simulated release of `npr.config.js` against local Git remotes and a simulated registry, and never publishes.
 
 - `npm run lint:code` checks source, tests, and embedded JavaScript examples with ESLint.
 - `npm run lint:types` type-checks the JSDoc-annotated source and tests with `tsc --checkJs`.
@@ -23,7 +23,7 @@ Run `npm test` and `npm run lint` before every push, including updates to a PR. 
 
 Keep human-readable Markdown headings and YAML workflow, job, and step display names in title case, preserving proper names, acronyms, and code identifiers. Keep each Markdown paragraph on one source line. Add reviewed vocabulary to `.spellcheck.txt` and fix typos instead of suppressing them.
 
-Test, Lint, and Package are separate CI workflows. The Test matrix uses explicit inline `matrix.entry` records, without `include` or `exclude`, covering the minimum Node.js 22 release, Node.js 24, and the current release; a Coverage job reports to Coveralls. Package validates the packed consumer on Linux, macOS, and Windows. Each workflow's `concurrency` group cancels superseded pull request runs but never `master` runs. No Danger checks are configured.
+Test, Lint, and Package are separate CI workflows. The Test matrix uses explicit inline `matrix.entry` records, without `include` or `exclude`, covering the minimum Node.js 22 release, Node.js 24, and the current release; a Coverage job reports to Coveralls. Package validates the packed consumer on Linux, macOS, and Windows with the bundled npm, and on Linux with the npm version that `release.yml` publishes with; keep that entry in sync with the workflow. Each workflow's `concurrency` group cancels superseded pull request runs but never `master` runs. No Danger checks are configured.
 
 ## Tests
 

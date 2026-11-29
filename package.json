@@ -72,6 +72,7 @@
     "eslint-plugin-markdown-preferences-paragraph": "^0.3.0",
     "eslint-plugin-prose-spellcheck": "^0.2.0",
     "globals": "^17.14.0",
+    "npm-package-release": "0.4.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
