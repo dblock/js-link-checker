@@ -1,6 +1,6 @@
 {
   "name": "js-link-checker",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An in-process checker for lists of URLs, with per-host limits, rate-limit backoff, blocked results, and fragment checks.",
   "type": "module",
   "exports": {
