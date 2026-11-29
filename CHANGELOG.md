@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (Next)
+## 0.1.0 (2026/11/29)
 
 - [#2](https://github.com/dblock/js-link-checker/pull/2): Check links with `HEAD` and `GET`, manual redirects, retries with backoff, headers per host, and proxies - [@dblock](https://github.com/dblock).
 - [#3](https://github.com/dblock/js-link-checker/pull/3): Limit requests per host, pause rate-limited hosts, and report blocked links - [@dblock](https://github.com/dblock).
@@ -14,4 +14,3 @@
 - [#12](https://github.com/dblock/js-link-checker/pull/12): Run the packed-consumer test only in package validation and skip the release test on Windows, to speed up CI - [@dblock](https://github.com/dblock).
 - [#13](https://github.com/dblock/js-link-checker/pull/13): Reorganize the README for users, with a table of result properties and a section for each behavior - [@dblock](https://github.com/dblock).
 - [#14](https://github.com/dblock/js-link-checker/pull/14): Keep connections open after `HEAD` requests, about 37% faster for 5,000 links on one host - [@dblock](https://github.com/dblock).
-- Your contribution here.
