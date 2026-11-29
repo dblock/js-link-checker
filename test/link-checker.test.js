@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import diagnostics from "node:diagnostics_channel";
 import { createServer } from "node:http";
+import net from "node:net";
 import test from "node:test";
 import { Agent } from "undici";
 import { LinkChecker, RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "../src/index.js";
@@ -506,8 +507,9 @@ test("blocked statuses are blocked results, unless blockedStatusCodes leaves the
   checker.on("blocked", (/** @type {LinkCheckResult} */ result) => blocked.push(result.url));
   checker.check(`${server.url}/forbidden`).check(`${server.url}/linkedin`).check(`${server.url}/missing`);
   const results = await checker.run();
-  assert.deepEqual(results.blocked.map((result) => [result.reason, result.status]), [["HTTP 403", 403], ["HTTP 999", 999]]);
-  assert.deepEqual(blocked, [`${server.url}/forbidden`, `${server.url}/linkedin`]);
+  // Results come in the order the checks finish.
+  assert.deepEqual(results.blocked.map((result) => [result.reason, result.status]).sort(), [["HTTP 403", 403], ["HTTP 999", 999]]);
+  assert.deepEqual(blocked.sort(), [`${server.url}/forbidden`, `${server.url}/linkedin`]);
   assert.deepEqual(results.failure.map((result) => result.reason), ["HTTP 404"]);
   assert.equal((await checkOne(`${server.url}/forbidden`, { blockedStatusCodes: [] })).state, "failure");
 });
@@ -637,3 +639,89 @@ test("a rate limit pause delays the other links to the host", async (t) => {
   assert.equal(results.success.length, 2);
   assert.ok(starts["/other"] - started >= 70, `started after ${starts["/other"] - started}ms`);
 });
+
+/**
+ * Starts a server that answers every request with 200 and a page, and that sends the page with `HEAD` responses too,
+ * the way some servers do. Returns the URL of the server, the requests it received, and how many connections it
+ * accepted.
+ *
+ * @param {import("node:test").TestContext} t
+ * @returns {Promise<{ url: string, requests: string[], connections: () => number }>}
+ */
+async function headWithBodyServer(t) {
+  const page = "<p>page</p>";
+  /** @type {string[]} */
+  const requests = [];
+  /** @type {Set<import("node:net").Socket>} */
+  const sockets = new Set();
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections += 1;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+    let buffered = "";
+    socket.on("data", (data) => {
+      buffered += data.toString("latin1");
+      for (let end = buffered.indexOf("\r\n\r\n"); end !== -1; end = buffered.indexOf("\r\n\r\n")) {
+        const head = buffered.slice(0, end);
+        buffered = buffered.slice(end + 4);
+        const [method, path] = head.split(" ");
+        const close = /^connection: close$/imu.test(head);
+        requests.push(`${method} ${path}${close ? " close" : ""}`);
+        const headers = `HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${page.length}\r\n\r\n`;
+        socket.write(headers + page);
+        if (close) {
+          socket.end();
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  t.after(() => new Promise((resolve) => {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+    server.close(resolve);
+  }));
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  return { url: `http://127.0.0.1:${port}`, requests, connections: () => connections };
+}
+
+test("HEAD requests keep the connection open", async (t) => {
+  const server = createServer((_request, response) => response.end("ok"));
+  let connections = 0;
+  server.on("connection", () => {
+    connections += 1;
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  const dispatcher = new Agent({ connections: 1 });
+  t.after(() => dispatcher.close());
+  const checker = new LinkChecker({ concurrency: 1, dispatcher });
+  for (const path of ["a", "b", "c", "d"]) {
+    checker.check(`http://127.0.0.1:${port}/${path}`);
+  }
+  const results = await checker.run();
+  assert.equal(results.success.length, 4);
+  assert.equal(connections, 1);
+});
+
+test("a body sent right after a HEAD response drops the connection before the next request", async (t) => {
+  const { url, requests, connections } = await headWithBodyServer(t);
+  const dispatcher = new Agent({ connections: 1 });
+  t.after(() => dispatcher.close());
+  const checker = new LinkChecker({ concurrency: 1, dispatcher });
+  for (const path of ["a", "b", "c"]) {
+    checker.check(`${url}/${path}`);
+  }
+  const results = await checker.run();
+  assert.equal(results.success.length, 3);
+  assert.deepEqual(requests, ["HEAD /a", "HEAD /b", "HEAD /c"]);
+  assert.equal(connections(), 3);
+});
+
