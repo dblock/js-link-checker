@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Agent } from "undici";
-import { defaultFragmentsToSkip, LinkChecker, MemoryStore } from "../src/index.js";
+import { defaultFragmentsToSkip, LinkChecker, MemoryStore, npmFallbacks } from "../src/index.js";
 
 test("options default to the documented values", () => {
   const { options } = new LinkChecker();
@@ -33,6 +33,7 @@ test("options default to the documented values", () => {
     checkFragments: true,
     fragmentsToSkip: defaultFragmentsToSkip,
     followMetaRefresh: false,
+    fallbacks: npmFallbacks,
     dispatcher: undefined,
   });
   assert.ok(Object.isFrozen(options));
@@ -98,6 +99,7 @@ const invalid = [
   [{ cache: { ttl: 0, store: new MemoryStore() } }, /^Option cache\.ttl must be a positive number, got 0\.$/u],
   [{ cache: { ttl: 1, blockedTtl: Infinity, store: new MemoryStore() } }, /^Option cache\.blockedTtl must be a positive number/u],
   [{ checkFragments: 1 }, /^Option checkFragments must be a boolean\.$/u],
+  [{ fallbacks: {} }, /^Option fallbacks must be a function or null\.$/u],
   [{ followMetaRefresh: "yes" }, /^Option followMetaRefresh must be a boolean\.$/u],
   [{ fragmentsToSkip: null }, /^Option fragmentsToSkip must be an iterable of \[urlPattern, fragmentPattern\] pairs/u],
   [{ fragmentsToSkip: [["a"]] }, /^Option fragmentsToSkip must be an iterable/u],

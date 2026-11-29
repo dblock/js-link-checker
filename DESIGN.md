@@ -31,7 +31,7 @@ Option durations are in milliseconds, following JavaScript conventions, where ru
 - Deduplication checks each URL without its fragment once per checker, and each submission still gets its own result and metadata, with its fragment carried through redirects that do not set their own. URLs with credentials are never deduplicated.
 - `checkFragments` verifies that a `#fragment` names an element `id` or an `<a name>` on the final page after redirects, always accepting an empty fragment, `#top`, and text fragments; `fragmentsToSkip` lists exceptions, such as anchors that single-page apps add with JavaScript. Links whose fragment is checked are requested with `GET` instead of `HEAD`, and htmlparser2 scans the page as it streams, so the body is never buffered. A check that read the page serves every submission of its URL, but one that did not cannot serve a submission whose fragment needs it.
 - `<meta http-equiv="refresh">` counts as a redirect, following the WHATWG shared declarative refresh steps, on every page that was read: the HTML body of a successful `GET`. `followMetaRefresh` reads every page.
-- npm and npmtrends links fall back to the npm registry, which is not behind bot protection; fallbacks are an option that can be replaced or disabled.
+- npm and npmtrends links fall back to the npm registry, which is not behind bot protection; fallbacks are an option that can be replaced or disabled. As in `no-dead-urls`, fallbacks are checked instead of the link, which is requested only when any of them does not succeed, so that a bot challenge is not met at all. Fallback checks are ordinary checks with headers of their own, which are part of their deduplication and cache keys.
 
 ## Caching
 

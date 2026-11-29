@@ -58,6 +58,7 @@ test("a link that answers HEAD with 200 succeeds", async (t) => {
     cached: false,
     missingFragment: undefined,
     invalidMetaRefresh: undefined,
+    fallbacks: [],
     metadata: "metadata",
   });
   assert.equal(typeof result.headers?.date, "string");

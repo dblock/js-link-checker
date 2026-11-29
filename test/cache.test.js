@@ -107,6 +107,7 @@ test("a cached success is reused by other checkers without a request", async (t)
     cached: true,
     missingFragment: undefined,
     invalidMetaRefresh: undefined,
+    fallbacks: [],
     metadata: "metadata",
   });
 });
