@@ -52,6 +52,18 @@ The source is JavaScript with JSDoc types. `tsc --checkJs` type-checks it in lin
 
 Profiling `checkUrls` on 5,000 plain links with `node --cpu-prof` showed that most of its time went to opening connections, because undici closes the connection after every `HEAD` request (<https://github.com/nodejs/undici/issues/258>): some servers send a body with a `HEAD` response, which would corrupt the next response on a reused connection. The checker sends every request with the `reset: false` request option of undici, which keeps the connection open after `HEAD` too and checks 5,000 links on one host about 37% faster. This is what libcurl does, and so Typhoeus and ruby-link-checker: it closes a connection when a body arrives for a request without one, and does not reuse an idle connection with input pending (RFC 9112, section 9.2). undici guards the same way, so a body that arrives with the `HEAD` response or while the connection is idle drops the connection rather than corrupting the next response: it waits an event loop turn before it reuses a connection, and destroys a connection that receives data without a request in flight. A body that arrives only after the next request was sent corrupts that response, which is then an error, as it is with libcurl.
 
+Checking real sites is bound by the network, not the checker. On an M3 Pro Mac with Node.js 26.13.0, checking the 100 URLs of ruby-link-checker's benchmark list (`benchmarks/data/opensearch.org/small.txt`, 43 of them on GitHub) with a 5-second timeout, twice in a row, every run reported the same 95 successes, 2 failures, 2 blocked links, and 1 error:
+
+| Checker | Wall | CPU |
+| --- | --- | --- |
+| js-link-checker, `concurrency: 10` (the default) | 4.95 s, 1.52 s | 0.3–0.5 s |
+| js-link-checker, `concurrency: 50` | 0.92 s, 1.72 s | 0.2 s |
+| js-link-checker, `concurrency: 200` | 0.77 s, 5.01 s | 0.2 s |
+| ruby-link-checker, `Typhoeus::Hydra` | 5.56 s, 1.34 s | 0.3–0.5 s |
+| ruby-link-checker, `Async::HTTP` | 1.36 s, 2.16 s | 0.3 s |
+
+The slowest link sets the wall time: the runs of about 5 seconds, in both languages, waited for the one link that errors to time out. Otherwise 100 links take about 1 to 1.5 seconds, using a fraction of a second of CPU.
+
 ## Logo
 
 `assets/logo.svg` is artwork made for this project: two interlocking chain links on a JavaScript-yellow tile, the lower link broken, with "JS" in the corner. The J and S are the glyph paths of the [community JavaScript logo](https://github.com/voodootikigod/logo.js), scaled down, so the letters match the familiar logo and render without fonts; they are under the MIT License, whose notice is in [the asset license](assets/LICENSE) and in a comment of the generated logo. `scripts/logo.js` generates it; run `npm run logo` after changing the script, and `test/logo.test.js` fails when the committed asset is out of date. `.gitattributes` keeps the asset at LF line endings so the comparison passes on Windows.
