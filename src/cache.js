@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { requestHeaders } from "./headers.js";
+import { mergeHeaders, requestHeaders } from "./headers.js";
 
 /**
  * @typedef {import("./stores.js").CacheStore} CacheStore
@@ -78,11 +78,12 @@ export class ResultCache {
    * The key of a URL without a fragment: a hash of the URL and the settings that change its result.
    *
    * @param {URL} url
+   * @param {Record<string, string>} [extra] Headers that replace those of the settings.
    * @returns {string}
    */
-  key(url) {
+  key(url, extra = {}) {
     const settings = this.#settings;
-    const headers = Object.entries(requestHeaders(url, settings))
+    const headers = Object.entries(mergeHeaders([requestHeaders(url, settings), extra]))
       .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
       .sort();
     const identity = [version, url.href, settings.methods, headers, settings.maxRedirects];
@@ -94,13 +95,14 @@ export class ResultCache {
    *
    * @param {URL} url
    * @param {boolean} read Whether the result must have read the page.
+   * @param {Record<string, string>} [extra]
    * @returns {Promise<SharedResult | undefined>}
    */
-  async get(url, read) {
+  async get(url, read, extra) {
     /** @type {unknown} */
     let value;
     try {
-      value = await this.#options.store.get(this.key(url));
+      value = await this.#options.store.get(this.key(url, extra));
     } catch {
       return undefined;
     }
@@ -132,9 +134,10 @@ export class ResultCache {
    *
    * @param {URL} url
    * @param {SharedResult} result
+   * @param {Record<string, string>} [extra]
    * @returns {Promise<void>}
    */
-  async set(url, result) {
+  async set(url, result, extra) {
     if (!(result.state === "success" || (result.state === "blocked" && this.#options.blockedTtl !== undefined))) {
       return;
     }
@@ -158,7 +161,7 @@ export class ResultCache {
       entry.anchors = result.anchors && [...result.anchors];
     }
     try {
-      await this.#options.store.set(this.key(url), entry);
+      await this.#options.store.set(this.key(url, extra), entry);
     } catch {
       // A cache that cannot be written only means that the link is checked again next time.
     }

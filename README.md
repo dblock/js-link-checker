@@ -28,7 +28,15 @@ checker.check("https://example.com/missing", "README.md:7");
 const { success, failure, blocked, error } = await checker.run();
 ```
 
-A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, a `missingFragment` or an `invalidMetaRefresh` target that failed it, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
+To check a list of URLs at once, `checkUrls(urls, options)` resolves to their results in the same order, each with its index as `metadata`.
+
+```js
+import { checkUrls } from "js-link-checker";
+
+const results = await checkUrls(["https://example.com/", "https://example.com/missing"]);
+```
+
+A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, a `missingFragment` or an `invalidMetaRefresh` target that failed it, the `fallbacks` it succeeded with, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
 
 A link succeeds when a request answers with a 2xx status. Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. Invalid URLs and schemes other than `http` and `https` are error results, not exceptions. The `error` event carries such a result and is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
 
@@ -57,7 +65,15 @@ const checker = new LinkChecker({ fragmentsToSkip: [...defaultFragmentsToSkip, [
 
 A `<meta http-equiv="refresh">` of a page that was read is followed like a redirect, recorded with `metaRefresh: true` and the status of the page; a refresh to an invalid URL or another scheme fails with `Invalid meta refresh URL`. Pages are read for successful `GET` requests only, so set `followMetaRefresh` to request every link with `GET` and follow every refresh.
 
-Registry fallbacks are planned; see [Design](DESIGN.md).
+Bot protection blocks npm package pages and npmtrends comparisons, so by default they are checked with the npm registry documents of their packages instead: when every one succeeds, the link succeeds with the reason `Fallback`, the registry URLs in `fallbacks`, and no request to the link, its fragment, or a `status`. Otherwise, the link itself is checked. `fallbacks` replaces `npmFallbacks` with any function that maps a URL to `{ url, headers }` fallbacks, whose `headers` replace those of the checker, and `null` turns fallbacks off.
+
+```js
+import { LinkChecker, npmFallbacks } from "js-link-checker";
+
+const fallbacks = (url) => url.hostname === "pypi.org" ?
+  [{ url: `https://pypi.org/pypi/${url.pathname.split("/")[2]}/json` }] : npmFallbacks(url);
+const checker = new LinkChecker({ fallbacks });
+```
 
 ## Configuration
 
@@ -92,6 +108,7 @@ Durations are in milliseconds.
 | `checkFragments` | `true` | Whether a link fails when its final HTML page lacks its fragment. |
 | `fragmentsToSkip` | `defaultFragmentsToSkip` | `[urlPattern, fragmentPattern]` pairs of fragments not to check; strings match exactly and regular expressions anywhere, against the URL without its fragment and the fragment decoded or as written. |
 | `followMetaRefresh` | `false` | Whether every link is requested with `GET` so that every meta refresh is followed. |
+| `fallbacks` | `npmFallbacks` | A function that maps a URL to `{ url, headers }` fallbacks to check instead, or `null`. |
 | `dispatcher` | an `EnvHttpProxyAgent` per run | The [undici](https://github.com/nodejs/undici) dispatcher. The default uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. |
 
 ## Contributing

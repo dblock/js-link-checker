@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { EnvHttpProxyAgent } from "undici";
 import { ResultCache } from "./cache.js";
 import { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
-import { requestHeaders } from "./headers.js";
+import { mergeHeaders, requestHeaders } from "./headers.js";
 import { missingFragment, fragmentTarget } from "./fragments.js";
 import { HostLimiter } from "./hosts.js";
 import { resolveOptions } from "./options.js";
@@ -16,6 +16,8 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * @typedef {import("./request.js").ResponseHeaders} ResponseHeaders
  * @typedef {import("./request.js").ErrorType} ErrorType
  * @typedef {import("undici").Dispatcher} Dispatcher
+ * @typedef {import("./fallbacks.js").Fallback} Fallback
+ * @typedef {Record<string, string>} Headers
  */
 
 /**
@@ -67,6 +69,8 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  *   `undefined`.
  * @property {string | undefined} invalidMetaRefresh The target of the final page's meta refresh, as written, when it is
  *   not a valid HTTP or HTTPS URL, or `undefined`.
+ * @property {string[]} fallbacks The fallback URLs whose success the result is, without requesting the link; empty
+ *   when the link itself was checked.
  * @property {unknown} metadata The metadata submitted with the link.
  */
 
@@ -95,7 +99,7 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * The result of a check of a URL without a fragment, shared by its submissions, with the fragment targets of its page
  * when it was read.
  *
- * @typedef {Omit<LinkCheckResult, "url" | "metadata" | "missingFragment"> & {
+ * @typedef {Omit<LinkCheckResult, "url" | "metadata" | "missingFragment" | "fallbacks"> & {
  *   anchors: ReadonlySet<string> | null | undefined }} SharedResult
  */
 
@@ -127,7 +131,7 @@ function hasCredentials(url) {
  * @param {string} url
  * @param {string} fragment The submitted fragment, with its `#`, or an empty string.
  * @param {unknown} metadata
- * @returns {Omit<LinkCheckResult, "missingFragment">}
+ * @returns {Omit<LinkCheckResult, "missingFragment" | "fallbacks">}
  */
 function forSubmission(shared, url, fragment, metadata) {
   /**
@@ -381,19 +385,96 @@ export class LinkChecker extends EventEmitter {
     if (!isHttp(parsed)) {
       return this.#invalid(url, metadata, new UnsupportedSchemeError(url));
     }
+    const fallback = await this.#fallback(parsed, url, metadata, run);
+    if (fallback) {
+      return fallback;
+    }
     const target = new URL(parsed);
     target.hash = "";
     const read = this.#needsPage(target, parsed.hash);
+    return this.#forSubmission(await this.#shared(target, read, {}, run), url, parsed.hash, metadata);
+  }
+
+  /**
+   * The check of a URL without a fragment, shared by its submissions unless deduplication is off or it has
+   * credentials. A check that read the page serves every submission, and one that did not serves those that do not
+   * need it; checks with other headers are separate.
+   *
+   * @param {URL} target
+   * @param {boolean} read
+   * @param {Headers} extra Headers that replace those of the settings.
+   * @param {Run} run
+   * @returns {Promise<SharedResult>}
+   */
+  #shared(target, read, extra, run) {
     if (!this.#settings.deduplicate || hasCredentials(target)) {
-      return this.#forSubmission(await this.#checkCached(target, read, run), url, parsed.hash, metadata);
+      return this.#checkCached(target, read, extra, run);
     }
-    // A check that read the page serves every submission, and one that did not serves those that do not need it.
-    let check = this.#checks.get(`GET ${target.href}`) ?? (read ? undefined : this.#checks.get(target.href));
+    const names = Object.entries(mergeHeaders([extra])).map(([name, value]) => [name.toLowerCase(), value]).sort();
+    const prefix = names.length > 0 ? `${JSON.stringify(names)} ` : "";
+    let check = this.#checks.get(`${prefix}GET ${target.href}`) ??
+      (read ? undefined : this.#checks.get(`${prefix}${target.href}`));
     if (!check) {
-      check = this.#checkCached(target, read, run);
-      this.#checks.set(read ? `GET ${target.href}` : target.href, check);
+      check = this.#checkCached(target, read, extra, run);
+      this.#checks.set(`${prefix}${read ? "GET " : ""}${target.href}`, check);
     }
-    return this.#forSubmission(await check, url, parsed.hash, metadata);
+    return check;
+  }
+
+  /**
+   * The success of a link whose fallbacks all succeeded, or `undefined` when it has none or any of them did not
+   * succeed, including one that is not a valid HTTP or HTTPS URL.
+   *
+   * @param {URL} parsed
+   * @param {string} url
+   * @param {unknown} metadata
+   * @param {Run} run
+   * @returns {Promise<LinkCheckResult | undefined>}
+   */
+  async #fallback(parsed, url, metadata, run) {
+    const fallbacks = this.#settings.fallbacks;
+    if (!fallbacks) {
+      return undefined;
+    }
+    /** @type {Fallback[]} */
+    let list;
+    try {
+      list = [...fallbacks(new URL(parsed))];
+    } catch (error) {
+      return this.#invalid(url, metadata, toError(error));
+    }
+    const targets = list.map(({ url: href }) => URL.canParse(String(href)) ? new URL(String(href)) : undefined);
+    if (list.length === 0 || !targets.every((target) => target && isHttp(target))) {
+      return undefined;
+    }
+    const urls = /** @type {URL[]} */ (targets);
+    for (const target of urls) {
+      target.hash = "";
+    }
+    const results = await Promise.all(urls.map((target, index) =>
+      this.#shared(target, false, list[index].headers ?? {}, run)));
+    if (!results.every((result) => result.state === "success")) {
+      return undefined;
+    }
+    return {
+      url,
+      resultUrl: url,
+      state: "success",
+      reason: "Fallback",
+      method: undefined,
+      status: undefined,
+      headers: undefined,
+      redirects: [],
+      permanentRedirect: false,
+      error: undefined,
+      errorType: undefined,
+      challenge: undefined,
+      cached: results.every((result) => result.cached),
+      missingFragment: undefined,
+      invalidMetaRefresh: undefined,
+      fallbacks: urls.map((target) => target.href),
+      metadata,
+    };
   }
 
   /**
@@ -406,7 +487,7 @@ export class LinkChecker extends EventEmitter {
    */
   #invalid(url, metadata, error) {
     const { anchors, ...shared } = this.#result({ url, method: undefined, error, redirects: [] });
-    return { ...shared, url, missingFragment: undefined, metadata };
+    return { ...shared, url, missingFragment: undefined, fallbacks: [], metadata };
   }
 
   /**
@@ -437,9 +518,10 @@ export class LinkChecker extends EventEmitter {
     const missing = this.#settings.checkFragments && result.state === "success" && anchors ?
       missingFragment(new URL(result.resultUrl), anchors, this.#settings.fragmentsToSkip) : undefined;
     if (missing === undefined) {
-      return { ...result, missingFragment: undefined };
+      return { ...result, missingFragment: undefined, fallbacks: [] };
     }
-    return { ...result, state: "failure", reason: `Missing fragment #${missing}`, missingFragment: missing };
+    return { ...result, state: "failure", reason: `Missing fragment #${missing}`, missingFragment: missing,
+      fallbacks: [] };
   }
 
   /**
@@ -447,17 +529,18 @@ export class LinkChecker extends EventEmitter {
    *
    * @param {URL} target
    * @param {boolean} read Whether the check must read the page.
+   * @param {Headers} extra
    * @param {Run} run
    * @returns {Promise<SharedResult>}
    */
-  async #checkCached(target, read, run) {
+  async #checkCached(target, read, extra, run) {
     const cache = hasCredentials(target) ? undefined : this.#cache;
-    const cached = await cache?.get(target, read);
+    const cached = await cache?.get(target, read, extra);
     if (cached) {
       return cached;
     }
-    const result = await this.#request(target, read, run);
-    await cache?.set(target, result);
+    const result = await this.#request(target, read, extra, run);
+    await cache?.set(target, result, extra);
     return result;
   }
 
@@ -467,10 +550,11 @@ export class LinkChecker extends EventEmitter {
    *
    * @param {URL} parsed
    * @param {boolean} read
+   * @param {Headers} extra
    * @param {Run} run
    * @returns {Promise<SharedResult>}
    */
-  async #request(parsed, read, run) {
+  async #request(parsed, read, extra, run) {
     const settings = this.#settings;
     const withoutHead = settings.methods.filter((method) => method !== "HEAD");
     const methods = read && withoutHead.includes("GET") ? withoutHead : settings.methods;
@@ -480,7 +564,7 @@ export class LinkChecker extends EventEmitter {
     /** @type {Attempt | undefined} */
     let attempt;
     for (const method of methods) {
-      attempt = await this.#follow(parsed, method, run);
+      attempt = await this.#follow(parsed, method, extra, run);
       while (!this.#succeeded(attempt)) {
         const retryAfter = parseRetryAfter(attempt.headers?.["retry-after"]);
         if (rateLimitRetriesLeft > 0 && this.#rateLimited(attempt)) {
@@ -497,7 +581,7 @@ export class LinkChecker extends EventEmitter {
         } else {
           break;
         }
-        attempt = await this.#follow(parsed, method, run);
+        attempt = await this.#follow(parsed, method, extra, run);
       }
       if (this.#succeeded(attempt)) {
         break;
@@ -554,10 +638,11 @@ export class LinkChecker extends EventEmitter {
    *
    * @param {URL} start
    * @param {string} method
+   * @param {Headers} extra Headers that replace those of the settings on every hop.
    * @param {Run} run
    * @returns {Promise<Attempt>}
    */
-  async #follow(start, method, run) {
+  async #follow(start, method, extra, run) {
     const settings = this.#settings;
     /** @type {Redirect[]} */
     const redirects = [];
@@ -569,7 +654,7 @@ export class LinkChecker extends EventEmitter {
       const host = url.hostname;
       await run.hosts.acquire(host);
       try {
-        response = await send(url, method, requestHeaders(url, settings), settings.timeout, run.dispatcher,
+        response = await send(url, method, mergeHeaders([requestHeaders(url, settings), extra]), settings.timeout, run.dispatcher,
           method === "GET");
       } catch (error) {
         return { url, method, error: toError(error), redirects };
@@ -674,4 +759,28 @@ export class LinkChecker extends EventEmitter {
       challenge: challenge(/** @type {ResponseHeaders} */ (attempt.headers)),
     };
   }
+}
+
+/**
+ * Checks links with a new `LinkChecker` and resolves to their results in the order of the links. The metadata of each
+ * result is the index of its link.
+ *
+ * @param {Iterable<string | URL>} urls
+ * @param {LinkCheckerOptions} [options]
+ * @returns {Promise<LinkCheckResult[]>}
+ */
+export async function checkUrls(urls, options) {
+  const checker = new LinkChecker(options);
+  let count = 0;
+  for (const url of urls) {
+    checker.check(url, count);
+    count += 1;
+  }
+  /** @type {LinkCheckResult[]} */
+  const results = new Array(count);
+  checker.on("result", (result) => {
+    results[/** @type {number} */ (result.metadata)] = result;
+  });
+  await checker.run();
+  return results;
 }

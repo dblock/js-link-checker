@@ -1,3 +1,4 @@
+import { npmFallbacks } from "./fallbacks.js";
 import { defaultFragmentsToSkip } from "./fragments.js";
 import { version } from "./version.js";
 
@@ -8,6 +9,7 @@ import { version } from "./version.js";
  * @typedef {import("undici").Dispatcher} Dispatcher
  * @typedef {import("./cache.js").CacheOptions} CacheOptions
  * @typedef {import("./fragments.js").FragmentToSkip} FragmentToSkip
+ * @typedef {import("./fallbacks.js").Fallbacks} Fallbacks
  */
 
 /**
@@ -58,6 +60,9 @@ import { version } from "./version.js";
  *   fragment, and fragments decoded and as written. Defaults to `defaultFragmentsToSkip`, GitHub source line anchors.
  * @property {boolean} [followMetaRefresh] Whether every link is requested with `GET`, so that every
  *   `<meta http-equiv="refresh">` is followed; defaults to `false`, which follows the refreshes of pages read anyway.
+ * @property {Fallbacks | null} [fallbacks] Maps a link to URLs to check instead of it, such as registry documents of
+ *   pages behind bot protection; the link succeeds without a request when all of them succeed. Defaults to
+ *   `npmFallbacks`; `null` checks every link itself.
  * @property {Dispatcher} [dispatcher] The undici dispatcher for requests. By default each run creates an
  *   `EnvHttpProxyAgent`, which uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables, and closes
  *   it when the run ends.
@@ -92,6 +97,7 @@ import { version } from "./version.js";
  * @property {boolean} checkFragments
  * @property {readonly FragmentToSkip[]} fragmentsToSkip
  * @property {boolean} followMetaRefresh
+ * @property {Fallbacks | null} fallbacks
  * @property {Dispatcher | undefined} dispatcher
  */
 
@@ -123,6 +129,7 @@ const defaults = {
   checkFragments: true,
   fragmentsToSkip: defaultFragmentsToSkip,
   followMetaRefresh: false,
+  fallbacks: npmFallbacks,
 };
 
 const names = new Set([...Object.keys(defaults), "cache", "dispatcher"]);
@@ -312,6 +319,9 @@ export function resolveOptions(options = {}) {
     typeof (/** @type {{ dispatch?: unknown }} */ (dispatcher)).dispatch !== "function")) {
     throw new TypeError("Option dispatcher must be an undici Dispatcher.");
   }
+  if (value.fallbacks !== null && typeof value.fallbacks !== "function") {
+    throw new TypeError("Option fallbacks must be a function or null.");
+  }
   return Object.freeze({
     methods: methods(value.methods),
     timeout: number("timeout", value.timeout, { minimum: 1 }),
@@ -341,6 +351,7 @@ export function resolveOptions(options = {}) {
     checkFragments: boolean("checkFragments", value.checkFragments),
     fragmentsToSkip: fragmentsToSkip(value.fragmentsToSkip),
     followMetaRefresh: boolean("followMetaRefresh", value.followMetaRefresh),
+    fallbacks: /** @type {Fallbacks | null} */ (value.fallbacks),
     dispatcher: /** @type {Dispatcher | undefined} */ (dispatcher),
   });
 }

@@ -34,6 +34,7 @@ Tests use `node --test` under `test/`:
 - `test/options.test.js`, `test/retry.test.js`, `test/request.test.js`, and `test/hosts.test.js` cover option validation, retry delays, error classification, and per-host limits and pauses.
 - `test/cache.test.js` covers deduplication, the result cache, and its stores.
 - `test/fragments.test.js` covers fragment checks and meta refreshes against local servers, and `test/html.test.js` covers the page scanner, the refresh parser, and fragment matching.
+- `test/fallbacks.test.js` covers `npmFallbacks`, with undici `MockAgent` for the npm hosts, custom fallbacks against local servers, and `checkUrls`.
 - `test/support/server.js` starts those servers and clears proxy environment variables; `npm test` runs only `test/*.test.js`.
 - `test/package.test.js` packs the archive, inspects its contents, installs it in a temporary consumer, imports it, and type-checks a TypeScript consumer against the published declarations.
 
