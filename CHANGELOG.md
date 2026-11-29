@@ -10,4 +10,5 @@
 - [#7](https://github.com/dblock/js-link-checker/pull/7): Release through npm Trusted Publishing with npm-package-release - [@dblock](https://github.com/dblock).
 - [#9](https://github.com/dblock/js-link-checker/pull/9): Add a logo - [@dblock](https://github.com/dblock).
 - [#10](https://github.com/dblock/js-link-checker/pull/10): Add benchmarks with tinybench - [@dblock](https://github.com/dblock).
+- [#11](https://github.com/dblock/js-link-checker/pull/11): Check links from a warm cache about 30% faster - [@dblock](https://github.com/dblock).
 - Your contribution here.

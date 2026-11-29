@@ -410,7 +410,8 @@ export class LinkChecker extends EventEmitter {
     if (!this.#settings.deduplicate || hasCredentials(target)) {
       return this.#checkCached(target, read, extra, run);
     }
-    const names = Object.entries(mergeHeaders([extra])).map(([name, value]) => [name.toLowerCase(), value]).sort();
+    const names = Object.keys(extra).length === 0 ? [] :
+      Object.entries(mergeHeaders([extra])).map(([name, value]) => [name.toLowerCase(), value]).sort();
     const prefix = names.length > 0 ? `${JSON.stringify(names)} ` : "";
     let check = this.#checks.get(`${prefix}GET ${target.href}`) ??
       (read ? undefined : this.#checks.get(`${prefix}${target.href}`));
