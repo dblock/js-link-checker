@@ -251,11 +251,19 @@ export class LinkChecker extends EventEmitter {
   #cache;
 
   /**
+   * The request limits and rate limit pauses of each host, kept across runs.
+   *
+   * @type {HostLimiter}
+   */
+  #hosts;
+
+  /**
    * @param {LinkCheckerOptions} [options]
    */
   constructor(options) {
     super();
     this.#settings = resolveOptions(options);
+    this.#hosts = new HostLimiter(this.#settings);
     if (this.#settings.cache) {
       this.#cache = new ResultCache(this.#settings.cache, this.#settings);
     }
@@ -319,7 +327,7 @@ export class LinkChecker extends EventEmitter {
   async #run() {
     const dispatcher = this.#settings.dispatcher ?? new EnvHttpProxyAgent();
     /** @type {Run} */
-    const run = { dispatcher, hosts: new HostLimiter(this.#settings) };
+    const run = { dispatcher, hosts: this.#hosts };
     try {
       while (this.#queue.length > 0) {
         const workers = Math.min(this.#settings.concurrency, this.#queue.length);

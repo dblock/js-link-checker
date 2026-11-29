@@ -617,6 +617,40 @@ test("rateLimitStatusCodes selects the statuses that pause a host, which then fa
   assert.equal(server.requests.length, 4);
 });
 
+test("the rate limit backoff of a host carries over to the next run of a checker", async (t) => {
+  const server = await serve((request, response) => {
+    response.writeHead(String(request.url) === "/b" && server.requests.length > 3 ? 200 : 429).end();
+  });
+  t.after(server.close);
+  const checker = new LinkChecker({ rateLimitBackoff: 40, rateLimitRetries: 1, blockedStatusCodes: [], methods: ["GET"] });
+  checker.check(`${server.url}/a`);
+  const first = await checker.run();
+  assert.equal(first.failure.length, 1);
+  checker.check(`${server.url}/b`);
+  const started = performance.now();
+  await checker.run();
+  const elapsed = performance.now() - started;
+  assert.deepEqual(checker.results.success.map((result) => result.url), [`${server.url}/b`]);
+  // The host was still rate limiting at the end of the first run, so the pause doubles to 80ms rather than starting
+  // again at 40ms.
+  assert.ok(elapsed >= 70, `waited ${elapsed}ms`);
+});
+
+test("minHostInterval spaces requests to a host across runs of a checker", async (t) => {
+  /** @type {number[]} */
+  const starts = [];
+  const server = await serve((request, response) => {
+    starts.push(performance.now());
+    response.writeHead(200).end();
+  });
+  t.after(server.close);
+  const checker = new LinkChecker({ minHostInterval: 100, methods: ["GET"] });
+  await checker.check(`${server.url}/a`).run();
+  await checker.check(`${server.url}/b`).run();
+  assert.equal(starts.length, 2);
+  assert.ok(starts[1] - starts[0] >= 90, `started ${starts[1] - starts[0]}ms apart`);
+});
+
 test("a rate limit pause delays the other links to the host", async (t) => {
   /** @type {Record<string, number>} */
   const starts = {};
