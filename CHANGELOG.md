@@ -11,4 +11,5 @@
 - [#9](https://github.com/dblock/js-link-checker/pull/9): Add a logo - [@dblock](https://github.com/dblock).
 - [#10](https://github.com/dblock/js-link-checker/pull/10): Add benchmarks with tinybench - [@dblock](https://github.com/dblock).
 - [#11](https://github.com/dblock/js-link-checker/pull/11): Check links from a warm cache about 30% faster - [@dblock](https://github.com/dblock).
+- [#12](https://github.com/dblock/js-link-checker/pull/12): Run the packed-consumer test only in package validation and skip the release test on Windows, to speed up CI - [@dblock](https://github.com/dblock).
 - Your contribution here.
