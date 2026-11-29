@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { EnvHttpProxyAgent } from "undici";
+import { ResultCache } from "./cache.js";
 import { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
 import { requestHeaders } from "./headers.js";
 import { HostLimiter } from "./hosts.js";
@@ -59,6 +60,7 @@ import { parseRetryAfter, retryDelay } from "./retry.js";
  * @property {ErrorType | undefined} errorType Whether the error was a timeout, a connection error, or another error.
  * @property {string | undefined} challenge The name of the bot challenge that the final response carries, such as
  *   `Cloudflare`, or `undefined`.
+ * @property {boolean} cached Whether the result came from the cache; a cached result has no `headers`.
  * @property {unknown} metadata The metadata submitted with the link.
  */
 
@@ -90,6 +92,50 @@ function withoutFragment(url) {
   const copy = new URL(url);
   copy.hash = "";
   return copy.href;
+}
+
+/**
+ * @param {URL} url
+ * @returns {boolean}
+ */
+function hasCredentials(url) {
+  return url.username !== "" || url.password !== "";
+}
+
+/**
+ * The result of a check of a URL without a fragment, for a submission with a fragment: the fragment carries over each
+ * redirect that does not set its own, the way it does when the submitted URL is requested.
+ *
+ * @param {Omit<LinkCheckResult, "url" | "metadata">} shared
+ * @param {string} url
+ * @param {string} fragment The submitted fragment, with its `#`, or an empty string.
+ * @param {unknown} metadata
+ * @returns {LinkCheckResult}
+ */
+function forSubmission(shared, url, fragment, metadata) {
+  /**
+   * @param {string} href
+   * @param {string} inherited
+   * @returns {URL}
+   */
+  const withFragment = (href, inherited) => {
+    const target = new URL(href);
+    if (!target.hash && inherited) {
+      target.hash = inherited;
+    }
+    return target;
+  };
+  // The fragment of each URL in the chain: the submitted one, then each redirect's own or the one before it.
+  const fragments = [fragment];
+  const redirects = shared.redirects.map((redirect, index) => {
+    const to = withFragment(redirect.to, fragments[index]);
+    fragments.push(to.hash);
+    return { ...redirect, url: withFragment(redirect.url, fragments[index]).href, to: to.href };
+  });
+  const last = shared.redirects.at(-1);
+  // A result ends at the last redirect's target, or at its origin when following it failed.
+  const ended = last && shared.resultUrl !== last.to ? fragments.length - 2 : fragments.length - 1;
+  return { ...shared, url, resultUrl: withFragment(shared.resultUrl, fragments[ended]).href, redirects, metadata };
 }
 
 /**
@@ -177,12 +223,21 @@ export class LinkChecker extends EventEmitter {
   /** @type {unknown[]} */
   #listenerErrors = [];
 
+  /** @type {Map<string, Promise<Omit<LinkCheckResult, "url" | "metadata">>>} */
+  #checks = new Map();
+
+  /** @type {ResultCache | undefined} */
+  #cache;
+
   /**
    * @param {LinkCheckerOptions} [options]
    */
   constructor(options) {
     super();
     this.#settings = resolveOptions(options);
+    if (this.#settings.cache) {
+      this.#cache = new ResultCache(this.#settings.cache, this.#settings);
+    }
   }
 
   /**
@@ -310,6 +365,45 @@ export class LinkChecker extends EventEmitter {
       const error = new UnsupportedSchemeError(url);
       return this.#result(url, metadata, { url, method: undefined, error, redirects: [] });
     }
+    const target = new URL(parsed);
+    target.hash = "";
+    if (!this.#settings.deduplicate || hasCredentials(target)) {
+      return forSubmission(await this.#checkCached(target, run), url, parsed.hash, metadata);
+    }
+    let check = this.#checks.get(target.href);
+    if (!check) {
+      check = this.#checkCached(target, run);
+      this.#checks.set(target.href, check);
+    }
+    return forSubmission(await check, url, parsed.hash, metadata);
+  }
+
+  /**
+   * Checks a URL without a fragment, or reuses its cached result.
+   *
+   * @param {URL} target
+   * @param {Run} run
+   * @returns {Promise<Omit<LinkCheckResult, "url" | "metadata">>}
+   */
+  async #checkCached(target, run) {
+    const cache = hasCredentials(target) ? undefined : this.#cache;
+    const cached = await cache?.get(target);
+    if (cached) {
+      return cached;
+    }
+    const result = await this.#request(target, run);
+    await cache?.set(target, result);
+    return result;
+  }
+
+  /**
+   * Checks a URL with every method, retries, and rate limit pauses.
+   *
+   * @param {URL} parsed
+   * @param {Run} run
+   * @returns {Promise<LinkCheckResult>}
+   */
+  async #request(parsed, run) {
     const settings = this.#settings;
     let retriesLeft = settings.retries;
     let rateLimitRetriesLeft = settings.rateLimitRetries;
@@ -340,7 +434,7 @@ export class LinkChecker extends EventEmitter {
         break;
       }
     }
-    return this.#result(url, metadata, /** @type {Attempt} */ (attempt));
+    return this.#result(parsed.href, undefined, /** @type {Attempt} */ (attempt));
   }
 
   /**
@@ -461,6 +555,7 @@ export class LinkChecker extends EventEmitter {
       method: attempt.method,
       redirects: attempt.redirects,
       permanentRedirect: attempt.redirects.some((redirect) => redirect.permanent),
+      cached: false,
       metadata,
     };
     if (attempt.error) {

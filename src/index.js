@@ -1,5 +1,6 @@
 export { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
 export { LinkChecker } from "./link-checker.js";
+export { FileStore, MemoryStore } from "./stores.js";
 export { version } from "./version.js";
 
 /**
@@ -8,4 +9,6 @@ export { version } from "./version.js";
  * @typedef {import("./link-checker.js").LinkCheckResults} LinkCheckResults
  * @typedef {import("./link-checker.js").ResultState} ResultState
  * @typedef {import("./link-checker.js").Redirect} Redirect
+ * @typedef {import("./cache.js").CacheOptions} CacheOptions
+ * @typedef {import("./stores.js").CacheStore} CacheStore
  */

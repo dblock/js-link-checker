@@ -1,0 +1,183 @@
+import { createHash } from "node:crypto";
+import { requestHeaders } from "./headers.js";
+
+/**
+ * @typedef {import("./stores.js").CacheStore} CacheStore
+ * @typedef {import("./options.js").Settings} Settings
+ * @typedef {import("./link-checker.js").LinkCheckResult} LinkCheckResult
+ * @typedef {import("./link-checker.js").Redirect} Redirect
+ */
+
+/**
+ * Cache options. Durations are in milliseconds.
+ *
+ * @typedef {object} CacheOptions
+ * @property {number} ttl How long a success is reused.
+ * @property {number} [blockedTtl] How long a blocked result is reused; blocked results are not cached without it.
+ * @property {CacheStore} store Where entries are kept, such as a `FileStore` or a `MemoryStore`.
+ */
+
+/**
+ * @typedef {object} Entry
+ * @property {number} version
+ * @property {number} checkedAt
+ * @property {"success" | "blocked"} state
+ * @property {string} method
+ * @property {number} status
+ * @property {string} resultUrl
+ * @property {Redirect[]} redirects
+ * @property {string} [challenge]
+ */
+
+const version = 1;
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isSafeUrl(value) {
+  if (typeof value !== "string" || !URL.canParse(value)) {
+    return false;
+  }
+  const url = new URL(value);
+  return (url.protocol === "http:" || url.protocol === "https:") && url.username === "" && url.password === "";
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Redirect[]}
+ */
+function isRedirects(value) {
+  return Array.isArray(value) && value.every((hop) => hop !== null && typeof hop === "object" &&
+    isSafeUrl(hop.url) && isSafeUrl(hop.to) && Number.isInteger(hop.status) && typeof hop.permanent === "boolean");
+}
+
+/**
+ * Reuses successes and, with `blockedTtl`, blocked results across checkers and runs. Failures and errors are never
+ * stored, nor results whose URLs contain credentials. A store that fails is treated as empty.
+ */
+export class ResultCache {
+  /** @type {CacheOptions} */
+  #options;
+
+  /** @type {Readonly<Settings>} */
+  #settings;
+
+  /**
+   * @param {CacheOptions} options
+   * @param {Readonly<Settings>} settings
+   */
+  constructor(options, settings) {
+    this.#options = options;
+    this.#settings = settings;
+  }
+
+  /**
+   * The key of a URL without a fragment: a hash of the URL and the settings that change its result.
+   *
+   * @param {URL} url
+   * @returns {string}
+   */
+  key(url) {
+    const settings = this.#settings;
+    const headers = Object.entries(requestHeaders(url, settings))
+      .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
+      .sort();
+    const identity = [version, url.href, settings.methods, headers, settings.maxRedirects];
+    return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  }
+
+  /**
+   * The fresh cached result of a URL without a fragment, without `url` and `metadata`, or `undefined`.
+   *
+   * @param {URL} url
+   * @returns {Promise<Omit<LinkCheckResult, "url" | "metadata"> | undefined>}
+   */
+  async get(url) {
+    /** @type {unknown} */
+    let value;
+    try {
+      value = await this.#options.store.get(this.key(url));
+    } catch {
+      return undefined;
+    }
+    const entry = this.#valid(value);
+    if (!entry) {
+      return undefined;
+    }
+    return {
+      resultUrl: entry.resultUrl,
+      state: entry.state,
+      reason: `HTTP ${entry.status}`,
+      method: entry.method,
+      status: entry.status,
+      headers: undefined,
+      redirects: entry.redirects.map(({ url: from, status, to, permanent }) => ({ url: from, status, to, permanent })),
+      permanentRedirect: entry.redirects.some((redirect) => redirect.permanent),
+      error: undefined,
+      errorType: undefined,
+      challenge: entry.challenge,
+      cached: true,
+    };
+  }
+
+  /**
+   * Stores a result of a URL without a fragment, if it may be cached.
+   *
+   * @param {URL} url
+   * @param {LinkCheckResult} result
+   * @returns {Promise<void>}
+   */
+  async set(url, result) {
+    if (!(result.state === "success" || (result.state === "blocked" && this.#options.blockedTtl !== undefined))) {
+      return;
+    }
+    if (!isSafeUrl(result.resultUrl) || !isRedirects(result.redirects)) {
+      return;
+    }
+    /** @type {Entry} */
+    const entry = {
+      version,
+      checkedAt: Date.now(),
+      state: result.state,
+      method: /** @type {string} */ (result.method),
+      status: /** @type {number} */ (result.status),
+      resultUrl: result.resultUrl,
+      redirects: result.redirects,
+    };
+    if (result.challenge !== undefined) {
+      entry.challenge = result.challenge;
+    }
+    try {
+      await this.#options.store.set(this.key(url), entry);
+    } catch {
+      // A cache that cannot be written only means that the link is checked again next time.
+    }
+  }
+
+  /**
+   * The entry, if it is well formed, fresh, and still classified the same way by the current settings.
+   *
+   * @param {unknown} value
+   * @returns {Entry | undefined}
+   */
+  #valid(value) {
+    if (value === null || typeof value !== "object") {
+      return undefined;
+    }
+    const entry = /** @type {Partial<Entry>} */ (value);
+    const ttl = entry.state === "blocked" ? this.#options.blockedTtl : this.#options.ttl;
+    const now = Date.now();
+    if (entry.version !== version || (entry.state !== "success" && entry.state !== "blocked") || ttl === undefined || typeof entry.checkedAt !== "number" ||
+      !(entry.checkedAt <= now && now - entry.checkedAt < ttl) || typeof entry.method !== "string" ||
+      !Number.isInteger(entry.status) || !isSafeUrl(entry.resultUrl) || !isRedirects(entry.redirects) ||
+      !(entry.challenge === undefined || typeof entry.challenge === "string")) {
+      return undefined;
+    }
+    const status = /** @type {number} */ (entry.status);
+    const settings = this.#settings;
+    const valid = entry.state === "success" ? status >= 200 && status <= 299 :
+      settings.blockedStatusCodes.includes(status) || (settings.detectChallenges && entry.challenge !== undefined);
+    return valid ? /** @type {Entry} */ (entry) : undefined;
+  }
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Agent } from "undici";
-import { LinkChecker } from "../src/index.js";
+import { LinkChecker, MemoryStore } from "../src/index.js";
 
 test("options default to the documented values", () => {
   const { options } = new LinkChecker();
@@ -28,6 +28,8 @@ test("options default to the documented values", () => {
     maxRateLimitDelay: 30_000,
     blockedStatusCodes: [401, 403, 429, 999],
     detectChallenges: true,
+    deduplicate: true,
+    cache: undefined,
     dispatcher: undefined,
   });
   assert.ok(Object.isFrozen(options));
@@ -85,6 +87,13 @@ const invalid = [
   [{ rateLimitStatusCodes: null }, /^Option rateLimitStatusCodes must be an array of status codes from 100 to 999\.$/u],
   [{ blockedStatusCodes: [1000] }, /^Option blockedStatusCodes must be an array of status codes/u],
   [{ detectChallenges: 1 }, /^Option detectChallenges must be a boolean\.$/u],
+  [{ deduplicate: "no" }, /^Option deduplicate must be a boolean\.$/u],
+  [{ cache: true }, /^Option cache must be an object with ttl and store\.$/u],
+  [{ cache: { ttl: 1, store: new MemoryStore(), file: "x" } }, /^Unknown cache option: file\.$/u],
+  [{ cache: { ttl: 1 } }, /^Option cache\.store must be an object with get and set methods\.$/u],
+  [{ cache: { ttl: 1, store: { get() {} } } }, /cache\.store/u],
+  [{ cache: { ttl: 0, store: new MemoryStore() } }, /^Option cache\.ttl must be a positive number, got 0\.$/u],
+  [{ cache: { ttl: 1, blockedTtl: Infinity, store: new MemoryStore() } }, /^Option cache\.blockedTtl must be a positive number/u],
   [{ dispatcher: {} }, /^Option dispatcher must be an undici Dispatcher\.$/u],
   [{ dispatcher: null }, /dispatcher/u],
 ];
