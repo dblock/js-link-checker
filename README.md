@@ -2,13 +2,13 @@
 
 # js-link-checker
 
-[![Test](https://github.com/dblock/js-link-checker/actions/workflows/test.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/test.yml) [![Lint](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml) [![Package](https://github.com/dblock/js-link-checker/actions/workflows/package.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/package.yml) [![Coverage](https://coveralls.io/repos/github/dblock/js-link-checker/badge.svg?branch=master)](https://coveralls.io/github/dblock/js-link-checker?branch=master)
+[![npm](https://img.shields.io/npm/v/js-link-checker.svg)](https://www.npmjs.com/package/js-link-checker) [![Test](https://github.com/dblock/js-link-checker/actions/workflows/test.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/test.yml) [![Lint](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/lint.yml) [![Package](https://github.com/dblock/js-link-checker/actions/workflows/package.yml/badge.svg)](https://github.com/dblock/js-link-checker/actions/workflows/package.yml) [![Coverage](https://coveralls.io/repos/github/dblock/js-link-checker/badge.svg?branch=master)](https://coveralls.io/github/dblock/js-link-checker?branch=master)
 
-An in-process JavaScript checker for lists of URLs. It is a port of [ruby-link-checker](https://github.com/dblock/ruby-link-checker) that limits requests per host, backs off when a host rate-limits it, reports bot-walled links as blocked rather than broken, and can check that a `#fragment` exists on the page. It checks the URLs you give it and does not crawl.
+An in-process JavaScript checker for lists of URLs. It is a port of [ruby-link-checker](https://github.com/dblock/ruby-link-checker) that limits requests per host, backs off when a host rate-limits it, reports bot-walled links as blocked rather than broken, and can check that a `#fragment` exists on the page. It checks the URLs you give it and does not crawl. Anecdotal benchmarking on an M3 Pro Mac checks about 50 to 100 URLs per second from real sites, on par with ruby-link-checker and `Typhoeus::Hydra`.
 
 ## Installation
 
-This package has not been published yet. Once released, install it with npm:
+Install it from [npm](https://www.npmjs.com/package/js-link-checker):
 
 ```sh
 npm install js-link-checker
