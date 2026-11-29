@@ -17,6 +17,8 @@ checker.check("https://example.com/docs#install", { location: "README.md:12" });
 const { success, failure, error, blocked } = await checker.run();
 ```
 
+Option durations are in milliseconds, following JavaScript conventions, where ruby-link-checker uses seconds; ruby-link-checker's `retry_after` is named `retryDelay`, so that it is not confused with the `Retry-After` header. An `error` result is emitted only to existing `error` listeners, because an `EventEmitter` throws unhandled `error` events. A listener that throws does not stop the run: `run()` rejects with its error once every link has been checked.
+
 `checkUrls(urls, options)` is a convenience for callers that need one result per URL in input order, such as the ESLint rule's worker.
 
 ## Behavior

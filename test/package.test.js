@@ -48,13 +48,29 @@ test("the packed archive installs, imports, and type-checks in a consumer", asyn
     const installed = JSON.parse(await readFile(join(directory, "node_modules/js-link-checker/package.json"), "utf8"));
     assert.equal(installed.version, manifest.version);
 
-    await writeFile(join(directory, "consumer.js"), 'import { version } from "js-link-checker";\nconsole.log(version);\n');
+    await writeFile(join(directory, "consumer.js"), [
+      'import { LinkChecker, version } from "js-link-checker";',
+      'const { error } = await new LinkChecker().check("not a url").run();',
+      "console.log(version, error[0].reason);",
+      "",
+    ].join("\n"));
     const output = execFileSync(process.execPath, ["consumer.js"], { cwd: directory, encoding: "utf8" });
-    assert.equal(output.trim(), manifest.version);
+    assert.equal(output.trim(), `${manifest.version} Invalid URL`);
 
-    await writeFile(join(directory, "consumer.ts"), 'import { version } from "js-link-checker";\nconst value: string = version;\nexport { value };\n');
+    await writeFile(join(directory, "consumer.ts"), [
+      'import { LinkChecker, type LinkCheckResult, version } from "js-link-checker";',
+      "const value: string = version;",
+      'const checker = new LinkChecker({ maxRedirects: 1, hostHeaders: [[/example/u, { "X-Test": "1" }]] });',
+      'checker.on("result", (result: LinkCheckResult) => console.log(result.state, result.status));',
+      "export { checker, value };",
+      "",
+    ].join("\n"));
     await writeFile(join(directory, "tsconfig.json"), JSON.stringify({
-      compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2023", strict: true, noEmit: true, types: [] },
+      compilerOptions: {
+        module: "nodenext", moduleResolution: "nodenext", target: "es2023", strict: true, noEmit: true,
+        // Like any Node.js consumer, it needs Node.js types; the repository's keep the test offline.
+        typeRoots: [join(root, "node_modules/@types")], types: ["node"],
+      },
       files: ["consumer.ts"],
     }));
     const tsc = join(root, "node_modules/typescript/bin/tsc");

@@ -1,8 +1,11 @@
-import packageJson from "../package.json" with { type: "json" };
+export { RedirectLimitError, RedirectLoopError, UnsupportedSchemeError } from "./errors.js";
+export { LinkChecker } from "./link-checker.js";
+export { version } from "./version.js";
 
 /**
- * The installed version of js-link-checker.
- *
- * @type {string}
+ * @typedef {import("./options.js").LinkCheckerOptions} LinkCheckerOptions
+ * @typedef {import("./link-checker.js").LinkCheckResult} LinkCheckResult
+ * @typedef {import("./link-checker.js").LinkCheckResults} LinkCheckResults
+ * @typedef {import("./link-checker.js").ResultState} ResultState
+ * @typedef {import("./link-checker.js").Redirect} Redirect
  */
-export const version = packageJson.version;

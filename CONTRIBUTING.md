@@ -30,6 +30,9 @@ Test, Lint, and Package are separate CI workflows. The Test matrix uses explicit
 Tests use `node --test` under `test/`:
 
 - `test/index.test.js` covers the public exports.
+- `test/link-checker.test.js` checks links against local HTTP servers started by each test, including a local proxy.
+- `test/options.test.js`, `test/retry.test.js`, and `test/request.test.js` cover option validation, retry delays, and error classification.
+- `test/support/server.js` starts those servers and clears proxy environment variables; `npm test` runs only `test/*.test.js`.
 - `test/package.test.js` packs the archive, inspects its contents, installs it in a temporary consumer, imports it, and type-checks a TypeScript consumer against the published declarations.
 
 Tests must not reach the real network: HTTP behavior is tested against local servers started by the tests. Aim for coverage close to 100% of project-owned runtime code with meaningful behavioral tests, including errors and edge cases, and inspect `npm run test:coverage` output rather than excluding real code.
