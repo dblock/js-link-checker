@@ -28,14 +28,14 @@ Option durations are in milliseconds, following JavaScript conventions, where ru
 - Retries cover 408, 425, 429, 500, 502, 503, and 504 and connection errors, with exponential backoff, jitter, and a cap, honoring `Retry-After`.
 - `maxConcurrencyPerHost` and `minHostInterval` limit requests per host. A 429 pauses every request to that host, not only the one that was rate-limited.
 - Blocked results are reported separately from failures: 401, 403, 429, and 999 by default, and Cloudflare challenges (`cf-mitigated: challenge`). A blocked link could not be verified; it is not known to be broken.
-- Deduplication checks each URL once per checker, and each submission still gets its own result and metadata.
+- Deduplication checks each URL without its fragment once per checker, and each submission still gets its own result and metadata, with its fragment carried through redirects that do not set their own. URLs with credentials are never deduplicated.
 - `checkFragments` verifies that a `#fragment` names an element `id` or an `<a name>` on the final page after redirects, always accepting an empty fragment, `#top`, and text fragments; `fragmentsToSkip` lists exceptions, such as anchors that single-page apps add with JavaScript.
 - `<meta http-equiv="refresh">` counts as a redirect, following the WHATWG shared declarative refresh steps.
 - npm and npmtrends links fall back to the npm registry, which is not behind bot protection; fallbacks are an option that can be replaced or disabled.
 
 ## Caching
 
-Caching is off by default. With `cache: { ttl, blockedTtl, store }`, successes are stored for `ttl`, and blocked results for `blockedTtl` when it is set; failures and errors are never stored. A cached blocked result is reused only while the current settings would still classify it as blocked. Cache keys include the settings that change a result, so changing them causes a new check.
+Caching is off by default. With `cache: { ttl, blockedTtl, store }`, successes are stored for `ttl`, and blocked results for `blockedTtl` when it is set; failures and errors are never stored. A cached blocked result is reused only while the current settings would still classify it as blocked. Cache keys hash the URL without its fragment, the methods, the request headers for its host, and `maxRedirects`, so changing them causes a new check. Entries are validated when read, and a malformed or stale entry, or a store that fails, is a miss. URLs with credentials, in the link or its redirects, are never stored.
 
 A store is any object with asynchronous `get` and `set`. `FileStore(directory)` writes one file per entry and renames a temporary file into place, so concurrent ESLint worker threads and processes never read a partial entry and need no lock; `MemoryStore` serves tests and single runs. ruby-link-checker's single locked JSON file was not ported because Node.js has no built-in file lock and every writer would wait on it.
 

@@ -5,6 +5,7 @@ import { version } from "./version.js";
  * @typedef {import("./headers.js").HostPattern} HostPattern
  * @typedef {import("./headers.js").HostHeaders} HostHeaders
  * @typedef {import("undici").Dispatcher} Dispatcher
+ * @typedef {import("./cache.js").CacheOptions} CacheOptions
  */
 
 /**
@@ -44,6 +45,10 @@ import { version } from "./version.js";
  *   403, 429, and 999.
  * @property {boolean} [detectChallenges] Whether unsuccessful responses with a known bot challenge, such as
  *   Cloudflare's, are blocked whatever their status; defaults to `true`.
+ * @property {boolean} [deduplicate] Whether links that differ only by fragment, or not at all, share one check per
+ *   checker; defaults to `true`. Links with credentials are never deduplicated.
+ * @property {CacheOptions} [cache] Reuses successes, and optionally blocked results, across checkers and runs; off by
+ *   default.
  * @property {Dispatcher} [dispatcher] The undici dispatcher for requests. By default each run creates an
  *   `EnvHttpProxyAgent`, which uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables, and closes
  *   it when the run ends.
@@ -73,10 +78,12 @@ import { version } from "./version.js";
  * @property {number} maxRateLimitDelay
  * @property {number[]} blockedStatusCodes
  * @property {boolean} detectChallenges
+ * @property {boolean} deduplicate
+ * @property {Readonly<CacheOptions> | undefined} cache
  * @property {Dispatcher | undefined} dispatcher
  */
 
-/** @type {Omit<Settings, "dispatcher">} */
+/** @type {Omit<Settings, "cache" | "dispatcher">} */
 const defaults = {
   methods: ["HEAD", "GET"],
   timeout: 30_000,
@@ -100,9 +107,10 @@ const defaults = {
   maxRateLimitDelay: 30_000,
   blockedStatusCodes: [401, 403, 429, 999],
   detectChallenges: true,
+  deduplicate: true,
 };
 
-const names = new Set([...Object.keys(defaults), "dispatcher"]);
+const names = new Set([...Object.keys(defaults), "cache", "dispatcher"]);
 
 /**
  * @param {unknown} value
@@ -203,6 +211,45 @@ function boolean(name, value) {
 }
 
 /**
+ * @param {string} name
+ * @param {unknown} value
+ * @returns {number}
+ */
+function positive(name, value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`Option ${name} must be a positive number, got ${String(value)}.`);
+  }
+  return value;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {Readonly<CacheOptions> | undefined}
+ */
+function cache(value) {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(value)) {
+    throw new TypeError("Option cache must be an object with ttl and store.");
+  }
+  for (const name of Object.keys(value)) {
+    if (!["ttl", "blockedTtl", "store"].includes(name)) {
+      throw new TypeError(`Unknown cache option: ${name}.`);
+    }
+  }
+  const store = /** @type {{ get?: unknown, set?: unknown } | null | undefined} */ (value.store);
+  if (store === null || typeof store !== "object" || typeof store.get !== "function" || typeof store.set !== "function") {
+    throw new TypeError("Option cache.store must be an object with get and set methods.");
+  }
+  return Object.freeze({
+    ttl: positive("cache.ttl", value.ttl),
+    blockedTtl: value.blockedTtl === undefined ? undefined : positive("cache.blockedTtl", value.blockedTtl),
+    store: /** @type {CacheOptions["store"]} */ (store),
+  });
+}
+
+/**
  * Validates options and fills in defaults.
  *
  * @param {LinkCheckerOptions} [options]
@@ -252,6 +299,8 @@ export function resolveOptions(options = {}) {
     maxRateLimitDelay: number("maxRateLimitDelay", value.maxRateLimitDelay, {}),
     blockedStatusCodes: statusCodes("blockedStatusCodes", value.blockedStatusCodes),
     detectChallenges: boolean("detectChallenges", value.detectChallenges),
+    deduplicate: boolean("deduplicate", value.deduplicate),
+    cache: cache(given.cache),
     dispatcher: /** @type {Dispatcher | undefined} */ (dispatcher),
   });
 }

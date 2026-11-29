@@ -4,4 +4,5 @@
 
 - [#2](https://github.com/dblock/js-link-checker/pull/2): Check links with `HEAD` and `GET`, manual redirects, retries with backoff, headers per host, and proxies - [@dblock](https://github.com/dblock).
 - [#3](https://github.com/dblock/js-link-checker/pull/3): Limit requests per host, pause rate-limited hosts, and report blocked links - [@dblock](https://github.com/dblock).
+- [#4](https://github.com/dblock/js-link-checker/pull/4): Check each URL once per checker and cache results with `FileStore` or `MemoryStore` - [@dblock](https://github.com/dblock).
 - Your contribution here.

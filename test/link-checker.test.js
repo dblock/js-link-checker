@@ -55,6 +55,7 @@ test("a link that answers HEAD with 200 succeeds", async (t) => {
     error: undefined,
     errorType: undefined,
     challenge: undefined,
+    cached: false,
     metadata: "metadata",
   });
   assert.equal(typeof result.headers?.date, "string");

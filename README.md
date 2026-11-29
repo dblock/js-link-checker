@@ -28,7 +28,7 @@ checker.check("https://example.com/missing", "README.md:7");
 const { success, failure, blocked, error } = await checker.run();
 ```
 
-A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), and the name of a bot `challenge`, such as `Cloudflare`.
+A result has the submitted `url` and `metadata`, its `state` (`success`, `failure`, `blocked`, or `error`), a stable `reason` such as `HTTP 404`, `Timeout`, or `Redirect loop`, the final `status`, `method`, `headers`, and `resultUrl`, the `redirects` it followed with `permanentRedirect`, and for an error, the `error` and its `errorType` (`timeout`, `connection`, or `other`), the name of a bot `challenge`, such as `Cloudflare`, and whether it was `cached`.
 
 A link succeeds when a request answers with a 2xx status. Each link is requested with `HEAD` and, if that fails, with `GET`, following redirects manually and retrying the configured statuses, timeouts, and connection errors. Invalid URLs and schemes other than `http` and `https` are error results, not exceptions. The `error` event carries such a result and is emitted only when it has listeners, so it is never thrown like an unhandled `EventEmitter` error.
 
@@ -36,7 +36,18 @@ Bot protection often answers automated requests with 401, 403, 429, or a non-sta
 
 A rate-limited response (429) pauses every request to its host for `rateLimitBackoff`, doubling with each further rate-limited response, or longer when `Retry-After` asks for it, up to `maxRateLimitDelay`. Rate-limited responses that arrive during a pause, such as the rest of a burst, do not lengthen it, and any other response from the host resets the backoff. Each link is retried `rateLimitRetries` times after rate limits, and then `retries` applies. `maxConcurrencyPerHost` and `minHostInterval` keep bursts to one host small; hosts ignore the scheme and port, and the limits apply to every request, including redirects and retries.
 
-Deduplication, caching, fragment checks, and registry fallbacks are planned; see [Design](DESIGN.md).
+A checker checks each URL once, however many times it is queued and whatever its fragment, and each submission still gets its own result with its own `url`, `metadata`, and fragment carried through the redirects. URLs with credentials are always checked on their own.
+
+Results can also be reused across checkers and runs with a cache, which stores successes for `ttl` and, when `blockedTtl` is set, blocked results; failures, errors, and URLs with credentials are never stored. A store is any object with asynchronous `get` and `set`, such as a `FileStore`, which keeps one JSON file per entry and is safe for parallel processes, or a `MemoryStore`. Cached results have no `headers`.
+
+```js
+import { FileStore, LinkChecker } from "js-link-checker";
+
+const store = new FileStore("node_modules/.cache/js-link-checker");
+const checker = new LinkChecker({ cache: { ttl: 24 * 60 * 60 * 1000, blockedTtl: 60 * 60 * 1000, store } });
+```
+
+Fragment checks and registry fallbacks are planned; see [Design](DESIGN.md).
 
 ## Configuration
 
@@ -66,6 +77,8 @@ Durations are in milliseconds.
 | `maxRateLimitDelay` | `30000` | The longest pause of a rate-limited host. |
 | `blockedStatusCodes` | `[401, 403, 429, 999]` | Final statuses reported as blocked rather than failed; `[]` reports them as failures. |
 | `detectChallenges` | `true` | Whether an unsuccessful response with a known bot challenge is blocked whatever its status. |
+| `deduplicate` | `true` | Whether a checker checks each URL without its fragment once; `false` checks every submission. |
+| `cache` | none | Reuses results across checkers as `{ ttl, blockedTtl, store }`: successes for `ttl`, blocked results for `blockedTtl` if set, in a store with `get` and `set`. |
 | `dispatcher` | an `EnvHttpProxyAgent` per run | The [undici](https://github.com/nodejs/undici) dispatcher. The default uses the `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables. |
 
 ## Contributing
