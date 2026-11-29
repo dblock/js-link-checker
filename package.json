@@ -34,7 +34,9 @@
     "lint:types": "tsc --project tsconfig.json",
     "lint:markdown": "eslint --config eslint.config-markdown.js \"*.md\"",
     "package:check": "node --test test/package.test.js",
-    "logo": "node scripts/logo.js"
+    "logo": "node scripts/logo.js",
+    "bench": "node bench/index.js",
+    "bench:quick": "node bench/index.js --quick"
   },
   "repository": {
     "type": "git",
@@ -74,6 +76,7 @@
     "eslint-plugin-prose-spellcheck": "^0.2.0",
     "globals": "^17.14.0",
     "npm-package-release": "0.4.0",
+    "tinybench": "6.2.5",
     "typescript": "^7.0.2"
   },
   "dependencies": {

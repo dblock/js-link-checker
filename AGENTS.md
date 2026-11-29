@@ -30,7 +30,7 @@ Keep Test, Lint, and Package workflows separate, with explicit inline `matrix.en
 
 ## Documentation and Versions
 
-Generate `assets/logo.svg` with `npm run logo` from `scripts/logo.js` rather than editing it by hand; `test/logo.test.js` checks that it is current, and DESIGN records its provenance. Keep Markdown paragraphs on one source line, headings and YAML display names in title case, and reviewed vocabulary in `.spellcheck.txt`. Link every new Markdown page from README. Add CHANGELOG entries with the actual PR number for features, improvements, and fixes. The version stays at the unpublished `0.1.0` until the first release; afterward features increment the minor version (resetting patch for `0.x`), and you must ask before a major bump. Keep `package.json` and `package-lock.json` synchronized.
+Keep `npm run bench` working when changing behavior it measures, and report measured before-and-after medians from it, with the Node.js version and CPU, for every performance change. Generate `assets/logo.svg` with `npm run logo` from `scripts/logo.js` rather than editing it by hand; `test/logo.test.js` checks that it is current, and DESIGN records its provenance. Keep Markdown paragraphs on one source line, headings and YAML display names in title case, and reviewed vocabulary in `.spellcheck.txt`. Link every new Markdown page from README. Add CHANGELOG entries with the actual PR number for features, improvements, and fixes. The version stays at the unpublished `0.1.0` until the first release; afterward features increment the minor version (resetting patch for `0.x`), and you must ask before a major bump. Keep `package.json` and `package-lock.json` synchronized.
 
 ## Git and Pull Requests
 
