@@ -48,7 +48,8 @@ test("the release configuration publishes the validated archive and prepares the
   assert.equal(await project.publisher.view(manifest.name, released), null);
   const result = await workflow.run({ ...project.options, version: released, env: prepared.runtime.env });
   assert.equal(result.verification, "verified");
-  assert.ok(result.artifact, "The release must retain its archive.");
+  const [artifact] = result.artifacts ?? [];
+  assert.ok(artifact, "The release must retain its archive.");
   const releaseNotes = await project.remoteFile(`v${released}`, "CHANGELOG.md");
   assert.match(releaseNotes, /^## 0\.1\.0 \(\d{4}\/\d{2}\/\d{2}\)$/mu);
   assert.doesNotMatch(releaseNotes, /Your contribution here/u);
@@ -58,6 +59,6 @@ test("the release configuration publishes the validated archive and prepares the
   assert.equal(JSON.parse(await project.remoteFile("master", "package.json")).version, "0.1.1");
   const archive = await readFile(project.publisher.archive(manifest.name, released));
   assert.deepEqual(archive, await readFile(project.host.archive(manifest.name, released)));
-  assert.deepEqual(archive, await readFile(join(project.artifacts, result.artifact.filename)));
+  assert.deepEqual(archive, await readFile(join(project.artifacts, artifact.filename)));
   assert.equal(await project.git("status", "--porcelain"), "");
 });
