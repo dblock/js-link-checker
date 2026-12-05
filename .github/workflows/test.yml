@@ -21,10 +21,10 @@ jobs:
       matrix:
         entry:
           - { node: "22.19.0", os: ubuntu-latest }
-          - { node: "24.22.3", os: ubuntu-latest }
-          - { node: "26.13.1", os: ubuntu-latest }
-          - { node: "26.13.1", os: macos-latest }
-          - { node: "26.13.1", os: windows-latest }
+          - { node: "24.23.0", os: ubuntu-latest }
+          - { node: "26.14.0", os: ubuntu-latest }
+          - { node: "26.14.0", os: macos-latest }
+          - { node: "26.14.0", os: windows-latest }
     steps:
       - name: Check Out Source
         uses: actions/checkout@v7.0.1
