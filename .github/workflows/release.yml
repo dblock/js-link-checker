@@ -15,7 +15,7 @@ permissions:
 jobs:
   release:
     name: Release npm Package
-    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.4.0
+    uses: dblock/npm-package-release/.github/workflows/release.yml@v0.6.0
     with:
       version: ${{ inputs.version }}
       node-version: '26.13.1'

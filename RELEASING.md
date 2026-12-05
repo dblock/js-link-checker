@@ -29,4 +29,4 @@ npm view js-link-checker@<version> version dist.integrity dist.shasum --json --r
 
 ## Recovery
 
-Before retrying a failed or ambiguous run, inspect the registry, the remote tag, the GitHub Release, and the run's retained artifacts, and complete only the missing steps. Reruns of the same version reconcile what already exists; never move or delete a release tag, overwrite a published version, or edit checksums to hide a mismatch. See the npm-package-release [recovery guide](https://github.com/dblock/npm-package-release/blob/v0.4.0/docs/recovery.md).
+Before retrying a failed or ambiguous run, inspect the registry, the remote tag, the GitHub Release, and the run's retained artifacts, and complete only the missing steps. Reruns of the same version reconcile what already exists; never move or delete a release tag, overwrite a published version, or edit checksums to hide a mismatch. See the npm-package-release [recovery guide](https://github.com/dblock/npm-package-release/blob/v0.6.0/docs/recovery.md).
