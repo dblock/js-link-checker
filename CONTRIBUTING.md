@@ -4,7 +4,7 @@ Read [Design](DESIGN.md) and [Automated Contributor Instructions](AGENTS.md) fir
 
 ## Setup and Validation
 
-Use Node.js `26.13.1` from `.nvmrc` for development. The package supports Node.js `^22.19.0 || >=24.0.0`; `@types/node` stays on the 22.x line so type checks reject APIs newer than the supported minimum. Verify and prefer current stable releases when selecting or updating dependencies while preserving supported-runtime compatibility.
+Use Node.js `26.14.0` from `.nvmrc` for development. The package supports Node.js `^22.19.0 || >=24.0.0`; `@types/node` stays on the 22.x line so type checks reject APIs newer than the supported minimum. Verify and prefer current stable releases when selecting or updating dependencies while preserving supported-runtime compatibility.
 
 ```sh
 npm ci
