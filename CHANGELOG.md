@@ -3,6 +3,7 @@
 ## 0.2.0 (Next)
 
 - [#17](https://github.com/dblock/js-link-checker/pull/17): Keep host request limits, and rate limit pauses and backoff across runs of a checker - [@dblock](https://github.com/dblock).
+- [#22](https://github.com/dblock/js-link-checker/pull/22): Pin GitHub Actions to commit SHAs, and have Dependabot update npm-package-release and its release workflow in one pull request - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/11/29)
